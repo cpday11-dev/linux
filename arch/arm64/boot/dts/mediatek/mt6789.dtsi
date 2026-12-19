@@ -1114,7 +1114,7 @@
 			status = "disabled";
 		};
 
-		dither0: dither@14012000 {
+		dither0: dither@1400f000 {
 			compatible = "mediatek,mt6789-disp-dither";
 			reg = <0 0x1400f000 0 0x1000>;
 			interrupts = <GIC_SPI 297 IRQ_TYPE_LEVEL_HIGH &ppi_cluster0>;
@@ -1242,7 +1242,7 @@
 		ufsphy: ufs-phy@11fa0000 {
 			compatible = "mediatek,mt6789-ufsphy",
 			             "mediatek,mt8183-ufsphy";
-			reg = <0 0x01fa0000 0 0xc000>;
+			reg = <0 0x11fa0000 0 0xc000>;
 			clocks = <&infracfg_ao CLK_IFRAO_UNIPRO_SYSCLK>,
 			         <&infracfg_ao CLK_IFRAO_UFS_SAP_BCLK>;
 			clock-names = "unipro", "mp";
@@ -1627,6 +1627,15 @@
 			clock-names = "parent-clk", "sel-clk", "spi-clk";
 			#address-cells = <1>;
 			#size-cells = <0>;
+			status = "disabled";
+		};
+
+		keypad: keypad@10010000 {
+			compatible = "mediatek,mt6779-keypad";
+			reg = <0 0x10010000 0 0x1000>;
+			interrupts = <GIC_SPI 106 IRQ_TYPE_EDGE_RISING &ppi_cluster0>;
+			clocks = <&clk26m>;
+			clock-names = "kpd";
 			status = "disabled";
 		};
 	};
