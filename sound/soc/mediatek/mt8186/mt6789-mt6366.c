@@ -161,6 +161,8 @@ static struct snd_soc_dai_link mt6789_mt6366_dai_links[] = {
 static const struct snd_soc_dapm_widget mt6789_mt6366_widgets[] = {
 	SND_SOC_DAPM_HP("Headphone", NULL),
 	SND_SOC_DAPM_SPK("Earpiece", NULL),
+	SND_SOC_DAPM_MIC("Main Mic", NULL),
+	SND_SOC_DAPM_MIC("Sub Mic", NULL),
 };
 
 static struct snd_soc_card mt6789_mt6366_soc_card = {
