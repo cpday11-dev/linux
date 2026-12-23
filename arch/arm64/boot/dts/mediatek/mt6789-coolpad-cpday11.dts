@@ -9,6 +9,7 @@
 #include <dt-bindings/input/input.h>
 #include <dt-bindings/interrupt-controller/irq.h>
 #include <dt-bindings/pinctrl/mediatek,mt6789-pinfunc.h>
+#include <dt-bindings/pinctrl/mt65xx.h>
 #include <dt-bindings/regulator/mediatek,mt6397-regulator.h>
 #include "mt6789.dtsi"
 
@@ -24,7 +25,8 @@
 		serial0 = &uart0;
 	};
 
-	memory@40000000 {
+	/* Node name MUST be /memory (without unit-address) for MediaTek LK fdt_path_offset("/memory") */
+	memory {
 		device_type = "memory";
 		/* Patched dynamically by stock MediaTek LK at boot */
 		reg = <0 0x40000000 0 0x40000000>;
@@ -43,7 +45,11 @@
 	};
 
 	chosen {
-		stdout-path = "serial0:921600n1";
+		/* Must exist in base DTB for MediaTek LK kcmdline_finalized() */
+		bootargs = "";
+		atag,videolfb-fb_base_l = <0>;
+		atag,videolfb-fb_base_h = <0>;
+		atag,videolfb-vramSize = <0>;
 
 		/*
 		 * Runtime simple-framebuffer descriptor consumed by
@@ -102,13 +108,12 @@
 		regulator-boot-on;
 	};
 
-	/* Keep LCD panel bias enabled while using LK simple-framebuffer */
+	/* LCD panel AVDD/AVEE bias rails managed by panel-ilitek-il79505a */
 	reg_lcd_bias_pos: regulator-lcd-bias-pos {
 		compatible = "regulator-fixed";
 		regulator-name = "lcd_bias_pos";
 		gpio = <&pio 153 GPIO_ACTIVE_HIGH>;
 		enable-active-high;
-		regulator-always-on;
 		regulator-boot-on;
 	};
 
@@ -117,8 +122,62 @@
 		regulator-name = "lcd_bias_neg";
 		gpio = <&pio 154 GPIO_ACTIVE_HIGH>;
 		enable-active-high;
-		regulator-always-on;
 		regulator-boot-on;
+	};
+
+	/*
+	 * Stock MediaTek LK io_task_callback() and set_fdt_emi_info() assert
+	 * that app_load_scp(), app_load_modem(), and EMI DT fixups succeed
+	 * against the loaded DTB before jumping to Linux. These stubs satisfy
+	 * LK without binding any mainline Linux driver.
+	 */
+	soc {
+		emicen {
+		};
+
+		emimpu {
+		};
+
+		emiisu {
+		};
+
+		lk-scp {
+			compatible = "mediatek,scp";
+			status = "okay";
+			scp-sram-size = <0xc0000>;
+			scp-dram-size = <0x100000>;
+			scp-cache-dump-buf-size = <0x3c000>;
+			scp-reg-dump-buf-size = <0x3c00>;
+			scp-tbuf-dump-buf-size = <0x400>;
+			core-0 = "enable";
+			core-nums = <1>;
+			twohart = <1>;
+			scp-protect = "disable";
+			secure-dump = "enable";
+			secure-dump-size = <0x200000>;
+			scp-mem-key = "mediatek,reserve-memory-scp_share";
+			scp-mem-tbl = <0x00 0x00 0x00 0x01 0xca700 0x00
+				       0x02 0x100000 0x00 0x03 0x180000 0x00
+				       0x04 0x200000 0x00 0x05 0xa000 0x00
+				       0x06 0x100 0x00 0x07 0x19000 0x00
+				       0x08 0x10000 0x00 0x09 0x1000 0x00
+				       0x0a 0x2000 0x00 0x0b 0x100 0x00
+				       0x0c 0x100 0x00 0x0d 0x19000 0x00>;
+			memorydump = <0xc0000 0x3c000 0x3c00 0x400 0x100000>;
+		};
+
+		mddriver {
+			compatible = "mediatek,mddriver";
+			mediatek,mdhif-type = <0x06>;
+			mediatek,ap-plat-info = <0x1a85>;
+			mediatek,md-generation = <0x1897>;
+			mediatek,md-sub-version = <0x01>;
+			mediatek,offset-epon-md1 = <0x24 0x06>;
+			mediatek,cldma-capability = <0x06>;
+			mediatek,boot-status-value = <0x5443000c>;
+			mediatek,power-flow-config = <0x22>;
+			mediatek,srclken-o1 = <0x200000>;
+		};
 	};
 };
 
@@ -422,6 +481,7 @@
 				regulator-max-microvolt = <3300000>;
 				regulator-enable-ramp-delay = <60>;
 				regulator-boot-on;
+				regulator-always-on;
 			};
 
 			mt6366_vio28_reg: vio28 {
@@ -527,6 +587,14 @@
 	linux,keymap = <MATRIX_KEY(0, 0, KEY_VOLUMEUP)>;
 };
 
+&mfg0 {
+	domain-supply = <&mt6366_vsram_gpu_reg>;
+};
+
+&mfg1 {
+	domain-supply = <&mt6366_vgpu_reg>;
+};
+
 &gpu {
 	mali-supply = <&mt6366_vgpu_reg>;
 	status = "okay";
@@ -538,6 +606,63 @@
 	status = "okay";
 };
 
+&smi_common_disp {
+	status = "okay";
+};
+
+&larb0 {
+	status = "okay";
+};
+
+&larb1 {
+	status = "okay";
+};
+
+&iommu_mm {
+	status = "okay";
+};
+
+&mutex {
+	status = "okay";
+};
+
+&ovl0 {
+	status = "okay";
+};
+
+&rdma0 {
+	status = "okay";
+};
+
+&mipi_tx0 {
+	status = "okay";
+};
+
+&dsi0 {
+	status = "okay";
+
+	panel@0 {
+		compatible = "coolpad,cpday11-il79505a", "ilitek,il79505a";
+		reg = <0>;
+		backlight = <&backlight>;
+		avdd-supply = <&reg_lcd_bias_pos>;
+		avee-supply = <&reg_lcd_bias_neg>;
+		reset-gpios = <&pio 85 GPIO_ACTIVE_LOW>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&panel_pins_default>;
+
+		port {
+			panel_in: endpoint {
+				remote-endpoint = <&dsi_out>;
+			};
+		};
+	};
+};
+
+&dsi_out {
+	remote-endpoint = <&panel_in>;
+};
+
 &i2c0 {
 	status = "okay";
 	pinctrl-names = "default";
@@ -545,7 +670,7 @@
 	clock-frequency = <400000>;
 
 	touchscreen@41 {
-		compatible = "ilitek,ili2130";
+		compatible = "ilitek,il79505a";
 		reg = <0x41>;
 		interrupt-parent = <&pio>;
 		interrupts = <9 IRQ_TYPE_EDGE_FALLING>;
@@ -566,7 +691,12 @@
 	status = "okay";
 	pinctrl-names = "default";
 	pinctrl-0 = <&i2c6_pins_default>;
-	clock-frequency = <400000>;
+	clock-frequency = <100000>;
+
+	lcd-bias@3e {
+		compatible = "coolpad,cpday11-lcd-bias";
+		reg = <0x3e>;
+	};
 };
 
 &usb2 {
@@ -598,6 +728,12 @@
 		};
 	};
 
+	panel_pins_default: panel-pins {
+		pins-rst {
+			pinmux = <PINMUX_GPIO85__FUNC_GPIO85>;
+		};
+	};
+
 	gpio_keys_pins: gpio-keys-pins {
 		pins-keys {
 			pinmux = <PINMUX_GPIO12__FUNC_GPIO12>,
@@ -612,7 +748,7 @@
 			pinmux = <PINMUX_GPIO66__FUNC_KPCOL0>,
 				 <PINMUX_GPIO68__FUNC_KPROW0>;
 			input-enable;
-			bias-pull-up;
+			bias-pull-up = <MTK_PUPD_SET_R1R0_01>;
 		};
 	};
 

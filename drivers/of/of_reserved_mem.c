@@ -158,6 +158,9 @@ static int __init __reserved_mem_reserve_reg(unsigned long node,
 			uname, len);
 
 	nomap = of_get_flat_dt_prop(node, "no-map", NULL) != NULL;
+	if (!nomap && IS_ENABLED(CONFIG_MTK_VIDEOLFB_SIMPLEFB) &&
+	    of_flat_dt_is_compatible(node, "mediatek,framebuffer"))
+		nomap = true;
 
 	err = fdt_validate_reserved_mem_node(node, NULL);
 	if (err && err != -ENODEV)
@@ -478,6 +481,9 @@ static int __init __reserved_mem_alloc_size(unsigned long node, const char *unam
 	}
 
 	nomap = of_get_flat_dt_prop(node, "no-map", NULL) != NULL;
+	if (!nomap && IS_ENABLED(CONFIG_MTK_VIDEOLFB_SIMPLEFB) &&
+	    of_flat_dt_is_compatible(node, "mediatek,framebuffer"))
+		nomap = true;
 
 	ret = fdt_validate_reserved_mem_node(node, &align);
 	if (ret && ret != -ENODEV)

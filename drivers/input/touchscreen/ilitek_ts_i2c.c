@@ -37,6 +37,11 @@
 #define ILITEK_TP_CMD_GET_IC_MODE			0xC0
 
 #define ILITEK_TP_I2C_REPORT_ID				0x48
+#define ILITEK_TDDI_V3_DEMO_ID				0x5A
+#define ILITEK_TDDI_V3_DEMO_ID_5B			0x5B
+#define ILITEK_TDDI_V3_DEMO_LEN				43
+#define ILITEK_TDDI_V3_DEMO_5B_LEN			72
+#define ILITEK_TDDI_V3_MAX_POINT			10
 
 #define REPORT_COUNT_ADDRESS				61
 #define ILITEK_SUPPORT_MAX_POINT			40
@@ -66,6 +71,7 @@ struct ilitek_ts_data {
 	s32				screen_min_x;
 	s32				screen_min_y;
 	s32				max_tp;
+	bool				is_tddi_v3;
 };
 
 struct ilitek_protocol_map {
@@ -497,12 +503,142 @@ static int ilitek_input_dev_init(struct device *dev, struct ilitek_ts_data *ts)
 	return 0;
 }
 
+static u8 ilitek_tddi_v3_checksum(const u8 *buf, int len)
+{
+	u32 sum = 0;
+	int i;
+
+	for (i = 0; i < len; i++)
+		sum += buf[i];
+
+	return (u8)(-sum);
+}
+
+static int ilitek_process_and_report_tddi_v3(struct ilitek_ts_data *ts)
+{
+	struct input_dev *input = ts->input_dev;
+	struct device *dev = &ts->client->dev;
+	u8 buf[ILITEK_TDDI_V3_DEMO_5B_LEN];
+	int error, i, pkt_len;
+
+	error = ilitek_i2c_write_and_read(ts, NULL, 0, 0, buf, sizeof(buf));
+	if (error) {
+		dev_err_ratelimited(dev, "tddi_v3 read failed: %d\n", error);
+		return error;
+	}
+
+	if (buf[0] == 0x00)
+		return 0;
+
+	if (buf[0] == ILITEK_TDDI_V3_DEMO_ID_5B) {
+		pkt_len = ILITEK_TDDI_V3_DEMO_5B_LEN;
+	} else if (buf[0] == ILITEK_TDDI_V3_DEMO_ID) {
+		pkt_len = ILITEK_TDDI_V3_DEMO_LEN;
+	} else {
+		dev_dbg(dev, "ignoring non-demo packet id 0x%02x\n", buf[0]);
+		return 0;
+	}
+
+	if (ilitek_tddi_v3_checksum(buf, pkt_len - 1) != buf[pkt_len - 1]) {
+		dev_warn_once(dev, "tddi_v3 csum mismatch (id=0x%02x len=%d got=0x%02x exp=0x%02x) head=%*ph tail=%*ph\n",
+			      buf[0], pkt_len, buf[pkt_len - 1],
+			      ilitek_tddi_v3_checksum(buf, pkt_len - 1),
+			      16, buf, 16, buf + pkt_len - 16);
+		return 0;
+	}
+
+	if (buf[0] == ILITEK_TDDI_V3_DEMO_ID_5B) {
+		/*
+		 * 0x5B 16-bit coordinate format (72 bytes = 0x0048):
+		 * [0]=0x5B, [1..3]=header (00 48 f9), [4 + i*5 .. +4]=X_hi,X_lo,Y_hi,Y_lo,P
+		 * (10 fingers), [54]=status, [55..70]=extra info, [71]=2's complement checksum.
+		 */
+		for (i = 0; i < ts->max_tp && (4 + i * 5 + 4) < pkt_len; i++) {
+			const u8 *p = buf + 4 + i * 5;
+			unsigned int x, y;
+
+			if (p[0] == 0xff && p[1] == 0xff &&
+			    p[2] == 0xff && p[3] == 0xff)
+				continue;
+
+			x = get_unaligned_be16(p);
+			y = get_unaligned_be16(p + 2);
+
+			if (x > ts->screen_max_x || y > ts->screen_max_y)
+				continue;
+
+			ilitek_touch_down(ts, i, x, y);
+		}
+	} else {
+		/* 0x5A 12-bit coordinate format (43 bytes) */
+		for (i = 0; i < ts->max_tp && (1 + i * 4 + 3) < pkt_len; i++) {
+			const u8 *p = buf + 1 + i * 4;
+			unsigned int x, y;
+
+			if (p[0] == 0xff && p[1] == 0xff && p[2] == 0xff)
+				continue;
+
+			x = ((p[0] & 0xf0) << 4) | p[1];
+			y = ((p[0] & 0x0f) << 8) | p[2];
+
+			if (x > ts->screen_max_x || y > ts->screen_max_y)
+				continue;
+
+			ilitek_touch_down(ts, i, x, y);
+		}
+	}
+
+	input_mt_sync_frame(input);
+	input_sync(input);
+
+	return 0;
+}
+
+static int ilitek_tddi_v3_read_tp_info(struct ilitek_ts_data *ts)
+{
+	u8 cmd = ILITEK_TP_CMD_GET_TP_RES;
+	u8 outbuf[20] = {};
+	int error;
+
+	ts->screen_min_x = 0;
+	ts->screen_min_y = 0;
+	ts->screen_max_x = 2047;
+	ts->screen_max_y = 2047;
+	ts->max_tp = ILITEK_TDDI_V3_MAX_POINT;
+	ts->reset_time = 200;
+
+	error = ilitek_i2c_write_and_read(ts, &cmd, 1, 10, outbuf, 16);
+	if (!error && outbuf[0] == ILITEK_TP_CMD_GET_TP_RES) {
+		u16 max_x = get_unaligned_le16(outbuf + 3);
+		u16 max_y = get_unaligned_le16(outbuf + 5);
+		u8 max_tp = outbuf[9];
+
+		if (max_x > 0 && max_y > 0) {
+			ts->screen_min_x = outbuf[1];
+			ts->screen_min_y = outbuf[2];
+			ts->screen_max_x = max_x;
+			ts->screen_max_y = max_y;
+		}
+		if (max_tp > 0 && max_tp <= ILITEK_TDDI_V3_MAX_POINT)
+			ts->max_tp = max_tp;
+	}
+
+	dev_info(&ts->client->dev,
+		 "ILITEK TDDI V3: X[%d..%d] Y[%d..%d] max_tp=%d\n",
+		 ts->screen_min_x, ts->screen_max_x,
+		 ts->screen_min_y, ts->screen_max_y, ts->max_tp);
+	return 0;
+}
+
 static irqreturn_t ilitek_i2c_isr(int irq, void *dev_id)
 {
 	struct ilitek_ts_data *ts = dev_id;
 	int error;
 
-	error = ilitek_process_and_report_v6(ts);
+	if (ts->is_tddi_v3)
+		error = ilitek_process_and_report_tddi_v3(ts);
+	else
+		error = ilitek_process_and_report_v6(ts);
 	if (error < 0) {
 		dev_err(&ts->client->dev, "[%s] err:%d\n", __func__, error);
 		return IRQ_NONE;
@@ -560,6 +696,7 @@ static int ilitek_ts_i2c_probe(struct i2c_client *client)
 		return -ENOMEM;
 
 	ts->client = client;
+	ts->is_tddi_v3 = (uintptr_t)device_get_match_data(dev) != 0;
 	i2c_set_clientdata(client, ts);
 
 	ts->reset_gpio = devm_gpiod_get_optional(dev, "reset", GPIOD_OUT_LOW);
@@ -569,18 +706,22 @@ static int ilitek_ts_i2c_probe(struct i2c_client *client)
 		return error;
 	}
 
-	ilitek_reset(ts, 1000);
+	if (ts->is_tddi_v3) {
+		ilitek_tddi_v3_read_tp_info(ts);
+	} else {
+		ilitek_reset(ts, 1000);
 
-	error = ilitek_protocol_init(ts);
-	if (error) {
-		dev_err(dev, "protocol init failed: %d", error);
-		return error;
-	}
+		error = ilitek_protocol_init(ts);
+		if (error) {
+			dev_err(dev, "protocol init failed: %d", error);
+			return error;
+		}
 
-	error = ilitek_read_tp_info(ts, true);
-	if (error) {
-		dev_err(dev, "read tp info failed: %d", error);
-		return error;
+		error = ilitek_read_tp_info(ts, true);
+		if (error) {
+			dev_err(dev, "read tp info failed: %d", error);
+			return error;
+		}
 	}
 
 	error = ilitek_input_dev_init(dev, ts);
@@ -608,7 +749,7 @@ static int ilitek_suspend(struct device *dev)
 
 	disable_irq(client->irq);
 
-	if (!device_may_wakeup(dev)) {
+	if (!device_may_wakeup(dev) && !ts->is_tddi_v3) {
 		error = api_protocol_set_cmd(ts, SET_IC_SLEEP, NULL, NULL);
 		if (error)
 			return error;
@@ -623,7 +764,7 @@ static int ilitek_resume(struct device *dev)
 	struct ilitek_ts_data *ts = i2c_get_clientdata(client);
 	int error;
 
-	if (!device_may_wakeup(dev)) {
+	if (!device_may_wakeup(dev) && !ts->is_tddi_v3) {
 		error = api_protocol_set_cmd(ts, SET_IC_WAKE, NULL, NULL);
 		if (error)
 			return error;
@@ -663,6 +804,7 @@ static const struct of_device_id ilitek_ts_i2c_match[] = {
 	{.compatible = "ilitek,ili2326",},
 	{.compatible = "ilitek,ili2520",},
 	{.compatible = "ilitek,ili2521",},
+	{.compatible = "ilitek,il79505a", .data = (void *)1},
 	{ },
 };
 MODULE_DEVICE_TABLE(of, ilitek_ts_i2c_match);

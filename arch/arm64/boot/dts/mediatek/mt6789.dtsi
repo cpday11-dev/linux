@@ -9,6 +9,7 @@
 #include <dt-bindings/phy/phy.h>
 
 #include <dt-bindings/clock/mediatek,mt6789-clk.h>
+#include <dt-bindings/memory/mediatek,mt6789-memory-port.h>
 #include <dt-bindings/power/mediatek,mt6789-power.h>
 #include <dt-bindings/reset/mediatek,mt6789-resets.h>
 #include <dt-bindings/gce/mediatek,mt6789-gce.h>
@@ -446,10 +447,10 @@
 	timer: timer {
 		compatible = "arm,armv8-timer";
 		interrupt-parent = <&gic>;
-		interrupts = <GIC_PPI 13 IRQ_TYPE_LEVEL_HIGH &ppi_cluster0>,
-		             <GIC_PPI 14 IRQ_TYPE_LEVEL_HIGH &ppi_cluster0>,
-		             <GIC_PPI 11 IRQ_TYPE_LEVEL_HIGH &ppi_cluster0>,
-		             <GIC_PPI 10 IRQ_TYPE_LEVEL_HIGH &ppi_cluster0>;
+		interrupts = <GIC_PPI 13 IRQ_TYPE_LEVEL_HIGH 0>,
+		             <GIC_PPI 14 IRQ_TYPE_LEVEL_HIGH 0>,
+		             <GIC_PPI 11 IRQ_TYPE_LEVEL_HIGH 0>,
+		             <GIC_PPI 10 IRQ_TYPE_LEVEL_HIGH 0>;
 	};
 
 	soc {
@@ -562,14 +563,15 @@
 				disp: power-domain@MT6789_POWER_DOMAIN_DISP {
 					reg = <MT6789_POWER_DOMAIN_DISP>;
 					clocks = <&topckgen CLK_TOP_DISP_SEL>,
+					         <&topckgen CLK_TOP_MDP_SEL>,
 					         <&mdpsys CLK_MDP_SMI0>,
 					         <&mmsys CLK_MM_SMI_INFRA>,
 					         <&mmsys CLK_MM_SMI_COMMON>,
 					         <&mmsys CLK_MM_SMI_GALS>,
-					         <&mmsys CLK_MM_SMI_IOMMU>,
-					         <&topckgen CLK_TOP_MDP_SEL>;
-					clock-names = "disp", "disp-0", "disp-1", "disp-2",
-								  "disp-3", "disp-4", "mdp";
+					         <&mmsys CLK_MM_SMI_IOMMU>;
+					clock-names = "disp", "mdp",
+					              "disp-0", "disp-1", "disp-2",
+					              "disp-3", "disp-4";
 					mediatek,infracfg = <&infracfg_ao>;
 					#address-cells = <1>;
 					#size-cells = <0>;
@@ -650,8 +652,25 @@
 
 		toprgu: watchdog@10007000 {
 			compatible = "mediatek,mt6789-wdt",
-			             "mediatek,mt6589-wdt";
+			             "mediatek,mt6589-wdt",
+			             "syscon",
+			             "simple-mfd";
 			reg = <0 0x10007000 0 0x100>;
+
+			reboot-mode {
+				compatible = "syscon-reboot-mode";
+				offset = <0x24>;
+				mask = <0x0f>;
+				mode-charger = <0x01>;
+				mode-recovery = <0x02>;
+				mode-bootloader = <0x03>;
+				mode-fastboot = <0x03>;
+				mode-dm-verity-dev-corrupt = <0x04>;
+				mode-kpoc = <0x05>;
+				mode-ddr-reserve = <0x06>;
+				mode-meta = <0x07>;
+				mode-rpmbpk = <0x08>;
+			};
 		};
 
 		mcusys: syscon@c530000 {
@@ -1090,7 +1109,13 @@
 			//resets = <&mmsys MT6789_MMSYS_SW0_RST_DSI>;
 			phys = <&mipi_tx0>;
 			phy-names = "dphy";
+			#address-cells = <1>;
+			#size-cells = <0>;
 			status = "disabled";
+
+			port {
+				dsi_out: endpoint { };
+			};
 		};
 
 		ovl0: ovl@14005000 {
@@ -1099,6 +1124,8 @@
 			interrupts = <GIC_SPI 287 IRQ_TYPE_LEVEL_HIGH &ppi_cluster0>;
 			power-domains = <&spm MT6789_POWER_DOMAIN_DISP>;
 			clocks = <&mmsys CLK_MM_DISP_OVL0>;
+			iommus = <&iommu_mm M4U_PORT_L0_OVL_RDMA0>,
+			         <&iommu_mm M4U_PORT_L0_OVL_RDMA0_HDR>;
 			mediatek,gce-client-reg = <&gce0 SUBSYS_1400XXXX 0x5000 0x1000>;
 			status = "disabled";
 		};
@@ -1109,6 +1136,7 @@
 			interrupts = <GIC_SPI 289 IRQ_TYPE_LEVEL_HIGH &ppi_cluster0>;
 			power-domains = <&spm MT6789_POWER_DOMAIN_DISP>;
 			clocks = <&mmsys CLK_MM_DISP_RDMA0>;
+			iommus = <&iommu_mm M4U_PORT_L1_DISP_RDMA0>;
 			mediatek,rdma-fifo-size = <48992>;
 			mediatek,gce-client-reg = <&gce0 SUBSYS_1400XXXX 0x7000 0x1000>;
 			status = "disabled";
@@ -1121,6 +1149,20 @@
 			power-domains = <&spm MT6789_POWER_DOMAIN_DISP>;
 			clocks = <&mmsys CLK_MM_DISP_DITHER0>;
 			mediatek,gce-client-reg = <&gce0 SUBSYS_1400XXXX 0xf000 0x1000>;
+			status = "disabled";
+		};
+
+		iommu_mm: iommu@14016000 {
+			compatible = "mediatek,mt6789-iommu-mm";
+			reg = <0 0x14016000 0 0x1000>;
+			clocks = <&mmsys CLK_MM_SMI_IOMMU>;
+			clock-names = "bclk";
+			interrupts = <GIC_SPI 303 IRQ_TYPE_LEVEL_HIGH &ppi_cluster0>;
+			power-domains = <&spm MT6789_POWER_DOMAIN_DISP>;
+			mediatek,larbs = <&larb0 &larb1 &larb2 &larb4
+			                  &larb7 &larb9 &larb13 &larb14
+			                  &larb16 &larb17 &larb20>;
+			#iommu-cells = <1>;
 			status = "disabled";
 		};
 
