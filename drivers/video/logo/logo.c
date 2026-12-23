@@ -13,6 +13,8 @@
 #include <linux/linux_logo.h>
 #include <linux/stddef.h>
 #include <linux/module.h>
+#include <linux/once.h>
+#include <linux/random.h>
 
 #ifdef CONFIG_M68K
 #include <asm/setup.h>
@@ -59,8 +61,17 @@ const struct linux_logo * __ref fb_find_logo(int depth)
 #endif
 	
 #ifdef CONFIG_LOGO_LINUX_CLUT224
-	if (depth >= 8)
+	if (depth >= 8) {
 		logo = &logo_linux_clut224;
+		if (IS_ENABLED(CONFIG_LOGO_GUGA_CLUT224)) {
+			static u8 choice;
+
+			/* Keep the same logo across framebuffer handoffs. */
+			get_random_once(&choice, sizeof(choice));
+			if (choice & 1)
+				logo = &logo_guga_clut224;
+		}
+	}
 #endif
 
 	return logo;

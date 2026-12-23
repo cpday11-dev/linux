@@ -76,4 +76,12 @@ config LOGO_LINUX_CLUT224_FILE
 
 	    magick source_image -compress none -colors 224 destination.ppm
 
+config LOGO_GUGA_CLUT224
+	bool "Randomly show the Guga penguin at boot"
+	depends on LOGO_LINUX_CLUT224
+	help
+	  Choose between the configured 224-color logo and the Guga penguin
+	  with equal probability once per boot. All CPUs and framebuffers
+	  use the same choice.
+
 endif # LOGO
