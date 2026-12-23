@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config IIO_MTK_SCP_SENSORHUB
+	tristate "MediaTek MT6789 SCP RV55 Sensor Hub IIO driver"
+	depends on IIO && (ARCH_MEDIATEK || COMPILE_TEST)
+	depends on HAVE_ARM_SMCCC
+	select MFD_SYSCON
+	help
+	  Say yes here to build support for the MediaTek MT6789 SCP RV55
+	  sensor hub over hardware mailboxes and reserved DRAM rings,
+	  exposing accelerometer, gyroscope, magnetometer, ambient light,
+	  and proximity sensors as standard Linux IIO devices.
+
+	  To compile this driver as a module, choose M here: the module
+	  will be called mtk_scp_sensorhub.
