@@ -494,6 +494,9 @@ static void mtk_crtc_ddp_config(struct drm_crtc *crtc,
 	unsigned int i;
 	unsigned int local_layer;
 
+	if (!state)
+		return;
+
 	/*
 	 * TODO: instead of updating the registers here, we should prepare
 	 * working registers in atomic_commit and let the hardware command
@@ -651,6 +654,9 @@ static void mtk_crtc_ddp_irq(void *data)
 	struct drm_crtc *crtc = data;
 	struct mtk_crtc *mtk_crtc = to_mtk_crtc(crtc);
 	struct mtk_drm_private *priv = crtc->dev->dev_private;
+
+	if (!mtk_crtc->base.state || !crtc->dev->vblank)
+		return;
 
 #if IS_REACHABLE(CONFIG_MTK_CMDQ)
 	struct drm_device *dev = mtk_crtc->base.dev;

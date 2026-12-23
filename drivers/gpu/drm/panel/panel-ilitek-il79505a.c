@@ -284,14 +284,6 @@ static int il79505a_prepare(struct drm_panel *panel)
 	msleep(15);
 
 	ret = il79505a_init_sequence(ctx);
-	if (ret == -ETIME) {
-		dev_warn(panel->dev, "DSI init timed out, resetting panel and retrying once\n");
-		gpiod_set_value_cansleep(ctx->reset_gpio, 1);
-		msleep(10);
-		gpiod_set_value_cansleep(ctx->reset_gpio, 0);
-		msleep(20);
-		ret = il79505a_init_sequence(ctx);
-	}
 	if (ret < 0) {
 		dev_err(panel->dev, "failed to initialize panel: %d\n", ret);
 		gpiod_set_value_cansleep(ctx->reset_gpio, 1);

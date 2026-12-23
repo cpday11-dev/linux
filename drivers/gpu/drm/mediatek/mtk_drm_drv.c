@@ -6,7 +6,6 @@
 
 #include <linux/aperture.h>
 #include <linux/component.h>
-#include <linux/io.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/of_platform.h>
@@ -634,35 +633,6 @@ static int compare_dev(struct device *dev, void *data)
 	return dev == (struct device *)data;
 }
 
-static void mtk_drm_quiesce_mt6789_boot_display(struct device *dev)
-{
-	void __iomem *ovl2l, *mmsys;
-	u32 val;
-
-	if (!of_machine_is_compatible("mediatek,mt6789"))
-		return;
-
-	ovl2l = ioremap(0x14006000, 0x100);
-	if (ovl2l) {
-		val = readl(ovl2l + 0x0c);
-		if (val) {
-			dev_info(dev, "quiescing bootloader OVL0_2L (en=0x%x)\n", val);
-			writel(0, ovl2l + 0x0c);
-			writel(0, ovl2l + 0x2c);
-		}
-		iounmap(ovl2l);
-	}
-
-	mmsys = ioremap(0x14000000, 0x1000);
-	if (mmsys) {
-		writel(0, mmsys + 0xf14);
-		writel(0, mmsys + 0xf20);
-		val = readl(mmsys + 0xf04);
-		writel(val & ~0xcU, mmsys + 0xf04);
-		iounmap(mmsys);
-	}
-}
-
 static int mtk_drm_bind(struct device *dev)
 {
 	struct mtk_drm_private *private = dev_get_drvdata(dev);
@@ -704,8 +674,6 @@ static int mtk_drm_bind(struct device *dev)
 	ret = aperture_remove_all_conflicting_devices(DRIVER_NAME);
 	if (ret < 0)
 		dev_err(dev, "Error %d while removing conflicting aperture devices", ret);
-
-	mtk_drm_quiesce_mt6789_boot_display(dev);
 
 	ret = drm_dev_register(drm, 0);
 	if (ret < 0)
