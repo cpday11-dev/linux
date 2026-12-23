@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0
 // Copyright (C) 2020 Luca Weiss <luca@z3ntu.xyz>
 
+#include <linux/delay.h>
 #include <linux/gpio/consumer.h>
+#include <linux/irqflags.h>
 #include <linux/led-class-flash.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/regulator/consumer.h>
 #include <linux/platform_device.h>
 
@@ -17,6 +20,7 @@ struct sgm3140 {
 	struct v4l2_flash *v4l2_flash;
 
 	struct timer_list powerdown_timer;
+	struct mutex lock;
 
 	struct gpio_desc *flash_gpio;
 	struct gpio_desc *enable_gpio;
@@ -28,6 +32,12 @@ struct sgm3140 {
 	u32 timeout;
 	/* maximum timeout in us */
 	u32 max_timeout;
+
+	/* optional 1-wire pulse brightness configuration */
+	u32 torch_pulses;
+	u32 flash_pulses;
+	u32 pulse_initial_delay_us;
+	u32 pulse_width_us;
 };
 
 static struct sgm3140 *flcdev_to_sgm3140(struct led_classdev_flash *flcdev)
@@ -35,34 +45,73 @@ static struct sgm3140 *flcdev_to_sgm3140(struct led_classdev_flash *flcdev)
 	return container_of(flcdev, struct sgm3140, fled_cdev);
 }
 
+static void sgm3140_enable_hw(struct sgm3140 *priv, bool flash_mode)
+{
+	u32 pulses = flash_mode ? priv->flash_pulses : priv->torch_pulses;
+	unsigned long flags;
+	u32 i;
+
+	if (!pulses) {
+		gpiod_set_value_cansleep(priv->flash_gpio, flash_mode ? 1 : 0);
+		gpiod_set_value_cansleep(priv->enable_gpio, 1);
+		return;
+	}
+
+	/*
+	 * 1-wire pulse-coded GPIO flash/torch controllers (e.g. AW3641E/OCP8111)
+	 * latch mode and brightness from microsecond-accurate pulses on ENM.
+	 * Keep interrupts disabled during the brief (<100 us) pulse burst so
+	 * preemption cannot turn a 2 us low pulse into a >500 us shutdown reset.
+	 */
+	local_irq_save(flags);
+	gpiod_set_value(priv->flash_gpio, flash_mode ? 1 : 0);
+	gpiod_set_value(priv->enable_gpio, 1);
+	if (priv->pulse_initial_delay_us)
+		udelay(priv->pulse_initial_delay_us);
+	for (i = 0; i < pulses; i++) {
+		gpiod_set_value(priv->enable_gpio, 0);
+		udelay(priv->pulse_width_us);
+		gpiod_set_value(priv->enable_gpio, 1);
+		udelay(priv->pulse_width_us);
+	}
+	local_irq_restore(flags);
+}
+
 static int sgm3140_strobe_set(struct led_classdev_flash *fled_cdev, bool state)
 {
 	struct sgm3140 *priv = flcdev_to_sgm3140(fled_cdev);
 	int ret;
 
+	guard(mutex)(&priv->lock);
+
 	if (priv->enabled == state)
 		return 0;
 
 	if (state) {
-		ret = regulator_enable(priv->vin_regulator);
-		if (ret) {
-			dev_err(fled_cdev->led_cdev.dev,
-				"failed to enable regulator: %d\n", ret);
-			return ret;
+		if (priv->vin_regulator) {
+			ret = regulator_enable(priv->vin_regulator);
+			if (ret) {
+				dev_err(fled_cdev->led_cdev.dev,
+					"failed to enable regulator: %d\n", ret);
+				return ret;
+			}
 		}
-		gpiod_set_value_cansleep(priv->flash_gpio, 1);
-		gpiod_set_value_cansleep(priv->enable_gpio, 1);
+		sgm3140_enable_hw(priv, true);
 		mod_timer(&priv->powerdown_timer,
 			  jiffies + usecs_to_jiffies(priv->timeout));
 	} else {
 		timer_delete_sync(&priv->powerdown_timer);
 		gpiod_set_value_cansleep(priv->enable_gpio, 0);
 		gpiod_set_value_cansleep(priv->flash_gpio, 0);
-		ret = regulator_disable(priv->vin_regulator);
-		if (ret) {
-			dev_err(fled_cdev->led_cdev.dev,
-				"failed to disable regulator: %d\n", ret);
-			return ret;
+		if (priv->torch_pulses || priv->flash_pulses)
+			usleep_range(5000, 10000);
+		if (priv->vin_regulator) {
+			ret = regulator_disable(priv->vin_regulator);
+			if (ret) {
+				dev_err(fled_cdev->led_cdev.dev,
+					"failed to disable regulator: %d\n", ret);
+				return ret;
+			}
 		}
 	}
 
@@ -101,30 +150,37 @@ static int sgm3140_brightness_set(struct led_classdev *led_cdev,
 {
 	struct led_classdev_flash *fled_cdev = lcdev_to_flcdev(led_cdev);
 	struct sgm3140 *priv = flcdev_to_sgm3140(fled_cdev);
-	bool enable = brightness == LED_ON;
+	bool enable = brightness != LED_OFF;
 	int ret;
+
+	guard(mutex)(&priv->lock);
 
 	if (priv->enabled == enable)
 		return 0;
 
 	if (enable) {
-		ret = regulator_enable(priv->vin_regulator);
-		if (ret) {
-			dev_err(led_cdev->dev,
-				"failed to enable regulator: %d\n", ret);
-			return ret;
+		if (priv->vin_regulator) {
+			ret = regulator_enable(priv->vin_regulator);
+			if (ret) {
+				dev_err(led_cdev->dev,
+					"failed to enable regulator: %d\n", ret);
+				return ret;
+			}
 		}
-		gpiod_set_value_cansleep(priv->flash_gpio, 0);
-		gpiod_set_value_cansleep(priv->enable_gpio, 1);
+		sgm3140_enable_hw(priv, false);
 	} else {
 		timer_delete_sync(&priv->powerdown_timer);
-		gpiod_set_value_cansleep(priv->flash_gpio, 0);
 		gpiod_set_value_cansleep(priv->enable_gpio, 0);
-		ret = regulator_disable(priv->vin_regulator);
-		if (ret) {
-			dev_err(led_cdev->dev,
-				"failed to disable regulator: %d\n", ret);
-			return ret;
+		gpiod_set_value_cansleep(priv->flash_gpio, 0);
+		if (priv->torch_pulses || priv->flash_pulses)
+			usleep_range(5000, 10000);
+		if (priv->vin_regulator) {
+			ret = regulator_disable(priv->vin_regulator);
+			if (ret) {
+				dev_err(led_cdev->dev,
+					"failed to disable regulator: %d\n", ret);
+				return ret;
+			}
 		}
 	}
 
@@ -139,7 +195,8 @@ static void sgm3140_powerdown_timer(struct timer_list *t)
 
 	gpiod_set_value(priv->enable_gpio, 0);
 	gpiod_set_value(priv->flash_gpio, 0);
-	regulator_disable(priv->vin_regulator);
+	if (priv->vin_regulator)
+		regulator_disable(priv->vin_regulator);
 
 	priv->enabled = false;
 }
@@ -196,6 +253,8 @@ static int sgm3140_probe(struct platform_device *pdev)
 	if (!priv)
 		return -ENOMEM;
 
+	mutex_init(&priv->lock);
+
 	priv->flash_gpio = devm_gpiod_get(&pdev->dev, "flash", GPIOD_OUT_LOW);
 	ret = PTR_ERR_OR_ZERO(priv->flash_gpio);
 	if (ret)
@@ -208,11 +267,23 @@ static int sgm3140_probe(struct platform_device *pdev)
 		return dev_err_probe(&pdev->dev, ret,
 				     "Failed to request enable gpio\n");
 
-	priv->vin_regulator = devm_regulator_get(&pdev->dev, "vin");
+	priv->vin_regulator = devm_regulator_get_optional(&pdev->dev, "vin");
 	ret = PTR_ERR_OR_ZERO(priv->vin_regulator);
-	if (ret)
+	if (ret == -ENODEV) {
+		priv->vin_regulator = NULL;
+	} else if (ret) {
 		return dev_err_probe(&pdev->dev, ret,
 				     "Failed to request regulator\n");
+	}
+
+	device_property_read_u32(&pdev->dev, "torch-pulses", &priv->torch_pulses);
+	device_property_read_u32(&pdev->dev, "flash-pulses", &priv->flash_pulses);
+	if (device_property_read_u32(&pdev->dev, "pulse-initial-delay-us",
+				     &priv->pulse_initial_delay_us))
+		priv->pulse_initial_delay_us = 50;
+	if (device_property_read_u32(&pdev->dev, "pulse-width-us",
+				     &priv->pulse_width_us) || !priv->pulse_width_us)
+		priv->pulse_width_us = 2;
 
 	child_node = device_get_next_child_node(&pdev->dev, NULL);
 	if (!child_node) {
@@ -290,6 +361,7 @@ static void sgm3140_remove(struct platform_device *pdev)
 }
 
 static const struct of_device_id sgm3140_dt_match[] = {
+	{ .compatible = "awinic,aw3641e" },
 	{ .compatible = "ocs,ocp8110" },
 	{ .compatible = "richtek,rt5033-led" },
 	{ .compatible = "sgmicro,sgm3140" },

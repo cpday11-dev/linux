@@ -119,6 +119,14 @@ config BATTERY_CHAGALL
 	  fuel gauge with custom firmware found in Pegatron Chagall based
 	  tablet line.
 
+config BATTERY_MT6358_FG
+	tristate "MediaTek MT6358/MT6366 FGADC coulomb-counter fuel gauge"
+	depends on MFD_MT6397 && IIO && OF
+	help
+	  Say Y to enable the MediaTek MT6358/MT6366 PMIC FGADC coulomb-counter
+	  fuel gauge driver for battery current, charge, energy, and capacity
+	  monitoring.
+
 	  This driver can also be built as a module. If so, the module will be
 	  called chagall-battery.
 

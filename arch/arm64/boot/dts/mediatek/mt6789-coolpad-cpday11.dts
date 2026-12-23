@@ -9,6 +9,7 @@
 #include <dt-bindings/iio/adc/mediatek,mt6358-auxadc.h>
 #include <dt-bindings/input/input.h>
 #include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/leds/common.h>
 #include <dt-bindings/pinctrl/mediatek,mt6789-pinfunc.h>
 #include <dt-bindings/pinctrl/mt65xx.h>
 #include <dt-bindings/regulator/mediatek,mt6397-regulator.h>
@@ -95,11 +96,85 @@
 		};
 	};
 
+	led-controller {
+		compatible = "awinic,aw3641e";
+		pinctrl-names = "default";
+		pinctrl-0 = <&flashlight_pins_default>;
+		enable-gpios = <&pio 157 GPIO_ACTIVE_HIGH>;
+		flash-gpios = <&pio 158 GPIO_ACTIVE_HIGH>;
+		torch-pulses = <7>;
+		flash-pulses = <2>;
+		pulse-initial-delay-us = <50>;
+		pulse-width-us = <2>;
+
+		led {
+			function = LED_FUNCTION_FLASH;
+			color = <LED_COLOR_ID_WHITE>;
+			flash-max-timeout-us = <300000>;
+		};
+	};
+
 	vibrator {
 		compatible = "regulator-haptic";
 		haptic-supply = <&mt6366_vibr_reg>;
-		min-microvolt = <2800000>;
+		min-microvolt = <3000000>;
 		max-microvolt = <3300000>;
+		min-duration-ms = <25>;
+	};
+
+	battery_thermal_sensor: thermal-sensor-battery {
+		compatible = "generic-adc-thermal";
+		#thermal-sensor-cells = <0>;
+		io-channels = <&pmic_adc MT6358_AUXADC_BAT_TEMP>;
+		io-channel-names = "sensor-channel";
+		/*
+		 * <millicelsius millivolts>: 10 kOhm NTC (BAT_NTC_10) with
+		 * 24 kOhm pull-up to vbif28 (2.8 V): mV = 2800 * R / (24k + R).
+		 */
+		temperature-lookup-table = <
+			(-40000) 2494
+			(-35000) 2410
+			(-30000) 2311
+			(-25000) 2198
+			(-20000) 2071
+			(-15000) 1935
+			(-10000) 1790
+			 (-5000) 1639
+			       0 1488
+			    5000 1340
+			   10000 1197
+			   15000 1062
+			   20000  938
+			   25000  824
+			   30000  720
+			   35000  629
+			   40000  548
+			   45000  476
+			   50000  414
+			   55000  359
+			   60000  312
+			   65000  272
+			   70000  238
+			   75000  208
+			   80000  182
+			   85000  160
+		>;
+	};
+
+	thermal-zones {
+		battery_thermal: battery-thermal {
+			polling-delay-passive = <0>;
+			polling-delay = <15000>;
+			thermal-sensors = <&battery_thermal_sensor>;
+
+			trips {
+				battery_crit: battery-crit {
+					temperature = <65000>;
+					hysteresis = <2000>;
+					type = "critical";
+				};
+			};
+		};
 	};
 
 	bat: battery {
@@ -107,8 +182,9 @@
 		device-chemistry = "lithium-ion";
 		charge-full-design-microamp-hours = <2946000>;
 		energy-full-design-microwatt-hours = <11401000>;
+		factory-internal-resistance-micro-ohms = <140000>;
 		constant-charge-current-max-microamp = <2000000>;
-		constant-charge-voltage-max-microvolt = <4384000>;
+		constant-charge-voltage-max-microvolt = <4400000>;
 		precharge-current-microamp = <180000>;
 		charge-term-current-microamp = <180000>;
 		voltage-min-design-microvolt = <3400000>;
@@ -139,11 +215,17 @@
 	};
 
 	fuel-gauge {
-		compatible = "adc-battery";
+		compatible = "mediatek,mt6358-fg";
+		mediatek,pmic = <&pmic>;
 		io-channels = <&pmic_adc MT6358_AUXADC_BATADC>;
-		io-channel-names = "voltage";
+		io-channel-names = "vbat";
 		monitored-battery = <&bat>;
 		power-supplies = <&upm6922_chg>;
+		mediatek,fg-rsense-micro-ohms = <5000>;
+		mediatek,fg-car-tune-permille = <950>;
+		thermal-zone-name = "battery-thermal";
+		model-name = "Coolpad CPDAY11 Li-ion";
+		manufacturer = "Coolpad";
 	};
 
 	reg_vsys: regulator-vsys {
@@ -369,7 +451,7 @@
 				regulator-name = "vibr";
 				regulator-min-microvolt = <1200000>;
 				regulator-max-microvolt = <3300000>;
-				regulator-enable-ramp-delay = <240>;
+				regulator-enable-ramp-delay = <60>;
 			};
 
 			mt6366_vrf12_reg: vrf12 {
@@ -784,6 +866,62 @@
 	status = "okay";
 };
 
+/*
+ * PSCI CPU idle states (parameters from stock MT6789 DT). Only core-off and
+ * cluster-off states are enabled; deeper MCUSYS/system states require vendor
+ * SPM/MCUPM low-power coordination.
+ */
+&{/cpus} {
+	idle-states {
+		entry-method = "psci";
+
+		cpuoff_l: cpu-off-l {
+			compatible = "arm,idle-state";
+			arm,psci-suspend-param = <0x00010001>;
+			local-timer-stop;
+			entry-latency-us = <50>;
+			exit-latency-us = <100>;
+			min-residency-us = <1600>;
+		};
+
+		cpuoff_b: cpu-off-b {
+			compatible = "arm,idle-state";
+			arm,psci-suspend-param = <0x00010002>;
+			local-timer-stop;
+			entry-latency-us = <50>;
+			exit-latency-us = <100>;
+			min-residency-us = <1400>;
+		};
+
+		clusteroff_l: cluster-off-l {
+			compatible = "arm,idle-state";
+			arm,psci-suspend-param = <0x01010101>;
+			local-timer-stop;
+			entry-latency-us = <100>;
+			exit-latency-us = <250>;
+			min-residency-us = <2100>;
+		};
+
+		clusteroff_b: cluster-off-b {
+			compatible = "arm,idle-state";
+			arm,psci-suspend-param = <0x01010102>;
+			local-timer-stop;
+			entry-latency-us = <100>;
+			exit-latency-us = <250>;
+			min-residency-us = <1900>;
+		};
+	};
+};
+
+&cpu0 { cpu-idle-states = <&cpuoff_l &clusteroff_l>; };
+&cpu1 { cpu-idle-states = <&cpuoff_l &clusteroff_l>; };
+&cpu2 { cpu-idle-states = <&cpuoff_l &clusteroff_l>; };
+&cpu3 { cpu-idle-states = <&cpuoff_l &clusteroff_l>; };
+&cpu4 { cpu-idle-states = <&cpuoff_l &clusteroff_l>; };
+&cpu5 { cpu-idle-states = <&cpuoff_l &clusteroff_l>; };
+&cpu6 { cpu-idle-states = <&cpuoff_b &clusteroff_b>; };
+&cpu7 { cpu-idle-states = <&cpuoff_b &clusteroff_b>; };
+
 &pio {
 	disp_pwm_pins_default: disp-pwm-pins {
 		pins-pwm {
@@ -862,6 +1000,14 @@
 			pinmux = <PINMUX_GPIO142__FUNC_SCL6>,
 				 <PINMUX_GPIO143__FUNC_SDA6>;
 			bias-pull-up;
+		};
+	};
+
+	flashlight_pins_default: flashlight-pins {
+		pins-flash {
+			pinmux = <PINMUX_GPIO157__FUNC_GPIO157>,
+				 <PINMUX_GPIO158__FUNC_GPIO158>;
+			output-low;
 		};
 	};
 };

@@ -8,12 +8,14 @@
  */
 
 #include <linux/input.h>
+#include <linux/ktime.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/platform_data/regulator-haptic.h>
 #include <linux/platform_device.h>
 #include <linux/regulator/consumer.h>
 #include <linux/slab.h>
+#include <linux/spinlock.h>
 #include <linux/string_choices.h>
 
 #define MAX_MAGNITUDE_SHIFT	16
@@ -24,14 +26,20 @@ struct regulator_haptic {
 	struct regulator *regulator;
 
 	struct work_struct work;
+	struct delayed_work off_work;
 	struct mutex mutex;
+	spinlock_t lock;
 
 	bool active;
 	bool suspended;
+	bool pending_pulse;
 
 	unsigned int max_volt;
 	unsigned int min_volt;
+	unsigned int min_duration_ms;
 	unsigned int magnitude;
+	unsigned int pending_magnitude;
+	ktime_t active_start;
 };
 
 static int regulator_haptic_toggle(struct regulator_haptic *haptic, bool on)
@@ -83,21 +91,95 @@ static void regulator_haptic_work(struct work_struct *work)
 {
 	struct regulator_haptic *haptic = container_of(work,
 					struct regulator_haptic, work);
+	unsigned int mag, pulse_mag;
+	bool pulse;
+	unsigned long flags;
 
 	guard(mutex)(&haptic->mutex);
 
-	if (!haptic->suspended)
-		regulator_haptic_set_voltage(haptic, haptic->magnitude);
+	if (haptic->suspended)
+		return;
+
+	spin_lock_irqsave(&haptic->lock, flags);
+	mag = haptic->magnitude;
+	pulse = haptic->pending_pulse;
+	pulse_mag = haptic->pending_magnitude;
+	haptic->pending_pulse = false;
+	spin_unlock_irqrestore(&haptic->lock, flags);
+
+	if (mag) {
+		cancel_delayed_work(&haptic->off_work);
+		if (!haptic->active)
+			haptic->active_start = ktime_get();
+		regulator_haptic_set_voltage(haptic, mag);
+		return;
+	}
+
+	/*
+	 * If a very short effect (e.g. 7-15 ms tap) ended before this worker
+	 * ran, still kick the ERM motor for min_duration_ms so it is felt.
+	 */
+	if (pulse && haptic->min_duration_ms && !haptic->active) {
+		haptic->active_start = ktime_get();
+		if (regulator_haptic_set_voltage(haptic, pulse_mag) == 0) {
+			schedule_delayed_work(&haptic->off_work,
+					      msecs_to_jiffies(haptic->min_duration_ms));
+			return;
+		}
+	}
+
+	if (haptic->active && haptic->min_duration_ms) {
+		s64 elapsed = ktime_ms_delta(ktime_get(), haptic->active_start);
+
+		if (elapsed < haptic->min_duration_ms) {
+			schedule_delayed_work(&haptic->off_work,
+					      msecs_to_jiffies(haptic->min_duration_ms - elapsed));
+			return;
+		}
+	}
+
+	cancel_delayed_work(&haptic->off_work);
+	regulator_haptic_set_voltage(haptic, 0);
+}
+
+static void regulator_haptic_off_work(struct work_struct *work)
+{
+	struct regulator_haptic *haptic = container_of(to_delayed_work(work),
+					struct regulator_haptic, off_work);
+	unsigned int mag;
+	unsigned long flags;
+
+	guard(mutex)(&haptic->mutex);
+
+	if (haptic->suspended)
+		return;
+
+	spin_lock_irqsave(&haptic->lock, flags);
+	mag = haptic->magnitude;
+	spin_unlock_irqrestore(&haptic->lock, flags);
+
+	if (!mag)
+		regulator_haptic_set_voltage(haptic, 0);
 }
 
 static int regulator_haptic_play_effect(struct input_dev *input, void *data,
 					struct ff_effect *effect)
 {
 	struct regulator_haptic *haptic = input_get_drvdata(input);
+	unsigned int mag;
+	unsigned long flags;
 
-	haptic->magnitude = effect->u.rumble.strong_magnitude;
-	if (!haptic->magnitude)
-		haptic->magnitude = effect->u.rumble.weak_magnitude;
+	mag = effect->u.rumble.strong_magnitude;
+	if (!mag)
+		mag = effect->u.rumble.weak_magnitude;
+
+	spin_lock_irqsave(&haptic->lock, flags);
+	haptic->magnitude = mag;
+	if (mag) {
+		haptic->pending_pulse = true;
+		haptic->pending_magnitude = mag;
+	}
+	spin_unlock_irqrestore(&haptic->lock, flags);
 
 	schedule_work(&haptic->work);
 
@@ -107,8 +189,17 @@ static int regulator_haptic_play_effect(struct input_dev *input, void *data,
 static void regulator_haptic_close(struct input_dev *input)
 {
 	struct regulator_haptic *haptic = input_get_drvdata(input);
+	unsigned long flags;
+
+	spin_lock_irqsave(&haptic->lock, flags);
+	haptic->magnitude = 0;
+	haptic->pending_pulse = false;
+	spin_unlock_irqrestore(&haptic->lock, flags);
 
 	cancel_work_sync(&haptic->work);
+	cancel_delayed_work_sync(&haptic->off_work);
+
+	guard(mutex)(&haptic->mutex);
 	regulator_haptic_set_voltage(haptic, 0);
 }
 
@@ -136,6 +227,8 @@ regulator_haptic_parse_dt(struct device *dev, struct regulator_haptic *haptic)
 		return error;
 	}
 
+	of_property_read_u32(node, "min-duration-ms", &haptic->min_duration_ms);
+
 	return 0;
 }
 
@@ -153,7 +246,9 @@ static int regulator_haptic_probe(struct platform_device *pdev)
 	platform_set_drvdata(pdev, haptic);
 	haptic->dev = &pdev->dev;
 	mutex_init(&haptic->mutex);
+	spin_lock_init(&haptic->lock);
 	INIT_WORK(&haptic->work, regulator_haptic_work);
+	INIT_DELAYED_WORK(&haptic->off_work, regulator_haptic_off_work);
 
 	if (pdata) {
 		haptic->max_volt = pdata->max_volt;
@@ -203,6 +298,8 @@ static int regulator_haptic_suspend(struct device *dev)
 {
 	struct platform_device *pdev = to_platform_device(dev);
 	struct regulator_haptic *haptic = platform_get_drvdata(pdev);
+
+	cancel_delayed_work_sync(&haptic->off_work);
 
 	scoped_guard(mutex_intr, &haptic->mutex) {
 		regulator_haptic_set_voltage(haptic, 0);
