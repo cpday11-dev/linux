@@ -115,6 +115,28 @@ static const struct snd_kcontrol_new mtk_pcm_1_playback_ch2_mix[] = {
 				    I_DL4_CH2, 1, 0),
 };
 
+static const struct snd_kcontrol_new mtk_pcm_2_playback_ch1_mix[] = {
+	SOC_DAPM_SINGLE_AUTODISABLE("ADDA_UL_CH1 Switch", AFE_CONN17,
+				    I_ADDA_UL_CH1, 1, 0),
+	SOC_DAPM_SINGLE_AUTODISABLE("ADDA_UL_CH2 Switch", AFE_CONN17,
+				    I_ADDA_UL_CH2, 1, 0),
+	SOC_DAPM_SINGLE_AUTODISABLE("DL2_CH1 Switch", AFE_CONN17,
+				    I_DL2_CH1, 1, 0),
+	SOC_DAPM_SINGLE_AUTODISABLE("DL4_CH1 Switch", AFE_CONN17_1,
+				    I_DL4_CH1, 1, 0),
+};
+
+static const struct snd_kcontrol_new mtk_pcm_2_playback_ch2_mix[] = {
+	SOC_DAPM_SINGLE_AUTODISABLE("ADDA_UL_CH1 Switch", AFE_CONN18,
+				    I_ADDA_UL_CH1, 1, 0),
+	SOC_DAPM_SINGLE_AUTODISABLE("ADDA_UL_CH2 Switch", AFE_CONN18,
+				    I_ADDA_UL_CH2, 1, 0),
+	SOC_DAPM_SINGLE_AUTODISABLE("DL2_CH2 Switch", AFE_CONN18,
+				    I_DL2_CH2, 1, 0),
+	SOC_DAPM_SINGLE_AUTODISABLE("DL4_CH2 Switch", AFE_CONN18_1,
+				    I_DL4_CH2, 1, 0),
+};
+
 static int mtk_pcm_en_event(struct snd_soc_dapm_widget *w,
 			    struct snd_kcontrol *kcontrol,
 			    int event)
@@ -174,11 +196,23 @@ static const struct snd_soc_dapm_widget mtk_dai_pcm_widgets[] = {
 	SND_SOC_DAPM_MIXER("PCM_1_PB_CH2", SND_SOC_NOPM, 0, 0,
 			   mtk_pcm_1_playback_ch2_mix,
 			   ARRAY_SIZE(mtk_pcm_1_playback_ch2_mix)),
+	SND_SOC_DAPM_MIXER("PCM_2_PB_CH1", SND_SOC_NOPM, 0, 0,
+			   mtk_pcm_2_playback_ch1_mix,
+			   ARRAY_SIZE(mtk_pcm_2_playback_ch1_mix)),
+	SND_SOC_DAPM_MIXER("PCM_2_PB_CH2", SND_SOC_NOPM, 0, 0,
+			   mtk_pcm_2_playback_ch2_mix,
+			   ARRAY_SIZE(mtk_pcm_2_playback_ch2_mix)),
 
 	SND_SOC_DAPM_SUPPLY("PCM_1_EN",
 			    PCM_INTF_CON1, PCM_EN_SFT, 0,
 			    mtk_pcm_en_event,
 			    SND_SOC_DAPM_PRE_PMU | SND_SOC_DAPM_POST_PMD),
+	SND_SOC_DAPM_SUPPLY("PCM_2_EN",
+			    PCM2_INTF_CON, PCM2_EN_SFT, 0,
+			    NULL, 0),
+
+	SND_SOC_DAPM_INPUT("MD1_TO_AFE"),
+	SND_SOC_DAPM_OUTPUT("AFE_TO_MD1"),
 
 	/* pcm in lpbk */
 	SND_SOC_DAPM_MUX("PCM_In_Lpbk_Mux",
@@ -202,6 +236,21 @@ static const struct snd_soc_dapm_route mtk_dai_pcm_routes[] = {
 	{"PCM_1_PB_CH1", "DL4_CH1 Switch", "DL4"},
 	{"PCM_1_PB_CH2", "DL4_CH2 Switch", "DL4"},
 
+	{"PCM 2 Playback", NULL, "PCM_2_PB_CH1"},
+	{"PCM 2 Playback", NULL, "PCM_2_PB_CH2"},
+
+	{"PCM 2 Playback", NULL, "PCM_2_EN"},
+	{"PCM 2 Capture", NULL, "PCM_2_EN"},
+
+	{"AFE_TO_MD1", NULL, "PCM 2 Playback"},
+	{"PCM 2 Capture", NULL, "MD1_TO_AFE"},
+
+	{"PCM_2_PB_CH1", "DL2_CH1 Switch", "DL2"},
+	{"PCM_2_PB_CH2", "DL2_CH2 Switch", "DL2"},
+
+	{"PCM_2_PB_CH1", "DL4_CH1 Switch", "DL4"},
+	{"PCM_2_PB_CH2", "DL4_CH2 Switch", "DL4"},
+
 	/* pcm out lpbk */
 	{"PCM_Out_Lpbk_Mux", "Lpbk", "PCM 1 Playback"},
 	{"I2S0", NULL, "PCM_Out_Lpbk_Mux"},
@@ -221,7 +270,7 @@ static int mtk_dai_pcm_hw_params(struct snd_pcm_substream *substream,
 	struct snd_soc_dapm_widget *p = snd_soc_dai_get_widget_playback(dai);
 	struct snd_soc_dapm_widget *c = snd_soc_dai_get_widget_capture(dai);
 	int pcm_id = dai->id;
-	struct mtk_afe_pcm_priv *pcm_priv = afe_priv->dai_priv[pcm_id];
+	struct mtk_afe_pcm_priv *pcm_priv;
 	unsigned int rate = params_rate(params);
 	unsigned int rate_reg = mt8186_rate_transform(afe->dev, rate, dai->id);
 	snd_pcm_format_t format = params_format(params);
@@ -241,6 +290,7 @@ static int mtk_dai_pcm_hw_params(struct snd_pcm_substream *substream,
 
 	switch (dai->id) {
 	case MT8186_DAI_PCM:
+		pcm_priv = afe_priv->dai_priv[pcm_id];
 		pcm_con |= AUD_TX_LCH_RPT_NO_REPEAT << PCM_TX_LCH_RPT_SFT;
 		pcm_con |= AUD_VBT_16K_MODE_DISABLE << PCM_VBT_16K_MODE_SFT;
 		pcm_con |= AUD_EXT_MODEM_SELECT_EXTERNAL << PCM_EXT_MODEM_SFT;
@@ -273,6 +323,17 @@ static int mtk_dai_pcm_hw_params(struct snd_pcm_substream *substream,
 		pcm_con |= pcm_priv->bck_invert << PCM_BCLK_OUT_INV_SFT;
 
 		regmap_update_bits(afe->regmap, PCM_INTF_CON1, 0xfffffffe, pcm_con);
+		break;
+	case MT8186_DAI_PCM_2:
+		pcm_con |= AUD_TX_LCH_RPT_NO_REPEAT << PCM2_TX_LCH_RPT_SFT;
+		pcm_con |= AUD_VBT_16K_MODE_DISABLE << PCM2_VBT_16K_MODE_SFT;
+		pcm_con |= AUD_BT_MODE_DUAL_MIC_ON_TX << PCM2_BT_MODE_SFT;
+		pcm_con |= AUD_PCM_AFIFO_AFIFO << PCM2_AFIFO_SFT;
+		pcm_con |= AUD_PCM_WLEN_PCM_32_BCK_CYCLES << PCM2_WLEN_SFT;
+		pcm_con |= rate_reg << PCM2_MODE_SFT;
+		pcm_con |= AUD_PCM_FMT_PCM_MODE_B << PCM2_FMT_SFT;
+
+		regmap_update_bits(afe->regmap, PCM2_INTF_CON, 0xfffffffe, pcm_con);
 		break;
 	default:
 		dev_err(afe->dev, "%s(), id %d not support\n", __func__, dai->id);
@@ -338,6 +399,10 @@ static const struct snd_soc_dai_ops mtk_dai_pcm_ops = {
 	.set_fmt = mtk_dai_pcm_set_fmt,
 };
 
+static const struct snd_soc_dai_ops mtk_dai_pcm_2_ops = {
+	.hw_params = mtk_dai_pcm_hw_params,
+};
+
 /* dai driver */
 #define MTK_PCM_RATES (SNDRV_PCM_RATE_8000 |\
 		       SNDRV_PCM_RATE_16000 |\
@@ -367,6 +432,27 @@ static struct snd_soc_dai_driver mtk_dai_pcm_driver[] = {
 			.formats = MTK_PCM_FORMATS,
 		},
 		.ops = &mtk_dai_pcm_ops,
+		.symmetric_rate = 1,
+		.symmetric_sample_bits = 1,
+	},
+	{
+		.name = "PCM 2",
+		.id = MT8186_DAI_PCM_2,
+		.playback = {
+			.stream_name = "PCM 2 Playback",
+			.channels_min = 1,
+			.channels_max = 2,
+			.rates = MTK_PCM_RATES,
+			.formats = MTK_PCM_FORMATS,
+		},
+		.capture = {
+			.stream_name = "PCM 2 Capture",
+			.channels_min = 1,
+			.channels_max = 2,
+			.rates = MTK_PCM_RATES,
+			.formats = MTK_PCM_FORMATS,
+		},
+		.ops = &mtk_dai_pcm_2_ops,
 		.symmetric_rate = 1,
 		.symmetric_sample_bits = 1,
 	},

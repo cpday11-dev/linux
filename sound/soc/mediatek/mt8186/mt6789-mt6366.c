@@ -46,6 +46,11 @@ SND_SOC_DAILINK_DEFS(capture2,
 		     DAILINK_COMP_ARRAY(COMP_DUMMY()),
 		     DAILINK_COMP_ARRAY(COMP_EMPTY()));
 
+SND_SOC_DAILINK_DEFS(hostless_speech,
+		     DAILINK_COMP_ARRAY(COMP_CPU("Hostless Speech DAI")),
+		     DAILINK_COMP_ARRAY(COMP_DUMMY()),
+		     DAILINK_COMP_ARRAY(COMP_EMPTY()));
+
 /* Back End */
 SND_SOC_DAILINK_DEFS(adda,
 		     DAILINK_COMP_ARRAY(COMP_CPU("ADDA")),
@@ -60,6 +65,11 @@ SND_SOC_DAILINK_DEFS(i2s0,
 
 SND_SOC_DAILINK_DEFS(i2s3,
 		     DAILINK_COMP_ARRAY(COMP_CPU("I2S3")),
+		     DAILINK_COMP_ARRAY(COMP_DUMMY()),
+		     DAILINK_COMP_ARRAY(COMP_EMPTY()));
+
+SND_SOC_DAILINK_DEFS(pcm2,
+		     DAILINK_COMP_ARRAY(COMP_CPU("PCM 2")),
 		     DAILINK_COMP_ARRAY(COMP_DUMMY()),
 		     DAILINK_COMP_ARRAY(COMP_EMPTY()));
 
@@ -156,6 +166,15 @@ static struct snd_soc_dai_link mt6789_mt6366_dai_links[] = {
 		.ops = &mtk_soundcard_common_capture_ops,
 		SND_SOC_DAILINK_REG(capture2),
 	},
+	{
+		.name = "Hostless_Speech",
+		.stream_name = "Hostless_Speech",
+		.trigger = { SND_SOC_DPCM_TRIGGER_PRE,
+			     SND_SOC_DPCM_TRIGGER_PRE },
+		.dynamic = 1,
+		.ignore_suspend = 1,
+		SND_SOC_DAILINK_REG(hostless_speech),
+	},
 	/* Back End DAI links */
 	{
 		.name = "Primary Codec",
@@ -185,6 +204,12 @@ static struct snd_soc_dai_link mt6789_mt6366_dai_links[] = {
 		.be_hw_params_fixup = mt6789_i2s_hw_params_fixup,
 		.ops = &mt6789_i2s_ops,
 		SND_SOC_DAILINK_REG(i2s3),
+	},
+	{
+		.name = "PCM 2",
+		.no_pcm = 1,
+		.ignore_suspend = 1,
+		SND_SOC_DAILINK_REG(pcm2),
 	},
 };
 

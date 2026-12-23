@@ -496,6 +496,23 @@
 			};
 		};
 
+		modem: modem@d0cf000 {
+			compatible = "mediatek,mt6789-ccci";
+			reg = <0 0x0d0cf000 0 0x1000>;
+			reg-names = "md-rgu";
+			interrupts = <GIC_SPI 110 IRQ_TYPE_EDGE_RISING &ppi_cluster0>;
+			interrupt-names = "md-wdt";
+			power-domains = <&spm MT6789_POWER_DOMAIN_MD>;
+			mediatek,ccif = <&ccif0>;
+			mediatek,ccif-scp = <&ccif2>;
+			mediatek,dpmaif = <&dpmaif>;
+			mediatek,scpsys = <&scpsys>;
+			mediatek,infracfg = <&infracfg_ao>;
+			mediatek,srclken-o1 = <0x200000>;
+			mediatek,power-flow-config = <0x12>;
+			status = "disabled";
+		};
+
 		systimer: systimer@10017000 {
 			compatible = "mediatek,mt6789-timer",
 			             "mediatek,mt6765-timer";
@@ -1335,6 +1352,24 @@
 			status = "disabled";
 		};
 
+		dpmaif: dpmaif@10014000 {
+			compatible = "mediatek,mt6789-dpmaif";
+			reg = <0 0x10014000 0 0x1000>,
+			      <0 0x10014400 0 0x1000>,
+			      <0 0x1022d000 0 0x1000>,
+			      <0 0x1022d100 0 0x1000>,
+			      <0 0x1022d400 0 0x1000>,
+			      <0 0x1022c000 0 0x1000>,
+			      <0 0x1022e000 0 0x1000>;
+			reg-names = "ao-ul", "ao-dl", "pd-ul", "pd-dl",
+				    "pd-misc", "pd-md-misc", "pd-sram";
+			interrupts = <GIC_SPI 241 IRQ_TYPE_LEVEL_HIGH &ppi_cluster0>;
+			clocks = <&infracfg_ao CLK_IFRAO_DPMAIF_MAIN>,
+				 <&infracfg_ao CLK_IFRAO_CLDMA_BCLK>;
+			clock-names = "dpmaif", "bclk";
+			status = "disabled";
+		};
+
 		pwrap: pmic-wrapper@10026000 {
 			compatible = "mediatek,mt6789-pwrap", "syscon";
 			reg = <0 0x10026000 0 0x1000>;
@@ -1345,6 +1380,36 @@
 			clock-names = "spi", "wrap";
 			assigned-clocks = <&topckgen CLK_TOP_PWRAP_ULPOSC_SEL>;
 			assigned-clock-parents = <&topckgen CLK_TOP_OSC_D10>;
+		};
+
+		ccif0: ccif@10209000 {
+			compatible = "mediatek,mt6789-ccif";
+			reg = <0 0x10209000 0 0x1000>,
+			      <0 0x1020a000 0 0x1000>;
+			reg-names = "ap", "md";
+			interrupts = <GIC_SPI 226 IRQ_TYPE_LEVEL_HIGH &ppi_cluster0>,
+				     <GIC_SPI 227 IRQ_TYPE_LEVEL_HIGH &ppi_cluster0>;
+			clocks = <&infracfg_ao CLK_IFRAO_CCIF_AP>,
+				 <&infracfg_ao CLK_IFRAO_CCIF_MD>,
+				 <&infracfg_ao CLK_IFRAO_CCIF1_AP>,
+				 <&infracfg_ao CLK_IFRAO_CCIF1_MD>,
+				 <&infracfg_ao CLK_IFRAO_CCIF4_MD>,
+				 <&infracfg_ao CLK_IFRAO_CCIF5_MD>;
+			clock-names = "ccif-ap", "ccif-md", "ccif1-ap",
+				      "ccif1-md", "ccif4-md", "ccif5-md";
+			mediatek,ccif-sram-size = <0x200>;
+			status = "disabled";
+		};
+
+		ccif2: ccif@1023c000 {
+			compatible = "mediatek,mt6789-ccif";
+			reg = <0 0x1023c000 0 0x1000>,
+			      <0 0x1023d000 0 0x1000>;
+			reg-names = "ap", "md";
+			clocks = <&infracfg_ao CLK_IFRAO_CCIF2_AP>,
+				 <&infracfg_ao CLK_IFRAO_CCIF2_MD>;
+			clock-names = "ccif2-ap", "ccif2-md";
+			status = "disabled";
 		};
 
 		ufsphy: ufs-phy@11fa0000 {

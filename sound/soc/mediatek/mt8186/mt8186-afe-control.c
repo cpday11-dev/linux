@@ -226,6 +226,7 @@ unsigned int mt8186_rate_transform(struct device *dev, unsigned int rate, int au
 {
 	switch (aud_blk) {
 	case MT8186_DAI_PCM:
+	case MT8186_DAI_PCM_2:
 		return pcm_rate_transform(dev, rate);
 	case MT8186_DAI_TDM_IN:
 		return tdm_rate_transform(dev, rate);

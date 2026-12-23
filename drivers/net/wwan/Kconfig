@@ -121,6 +121,21 @@ config MTK_T7XX
 
 	  If unsure, say N.
 
+config MTK_CCCI
+	tristate "MediaTek MT6789 CCCI WWAN control port and DPMAIF data plane"
+	depends on ARM64 && OF && HAVE_ARM_SMCCC
+	select AUXILIARY_BUS
+	select MTK_CCCI_SOC
+	help
+	  Enables the MediaTek MT6789 (Helio G99 / Gen95) WWAN AT control port
+	  and DPMAIF v1 + SMEM UL network data plane over the MediaTek SoC CCCI
+	  core transport (CONFIG_MTK_CCCI_SOC).
+
+	  To compile this driver as a module, choose M here: the module will
+	  be called mtk_ccci_wwan.
+
+	  If unsure, say N.
+
 endif # WWAN
 
 endmenu

@@ -33,6 +33,17 @@ static const struct snd_soc_dapm_route mtk_dai_hostless_routes[] = {
 	{"I2S3_CH2", "ADDA_UL_CH2 Switch", "Hostless LPBK DL"},
 	{"Hostless LPBK UL", NULL, "ADDA_UL_Mux"},
 
+	/* Hostless Speech (MD1 internal PCM 2 <-> ADDA) */
+	{"ADDA_DL_CH1", "PCM_2_CAP_CH1 Switch", "Hostless Speech DL"},
+	{"ADDA_DL_CH2", "PCM_2_CAP_CH1 Switch", "Hostless Speech DL"},
+	{"ADDA_DL_CH2", "PCM_2_CAP_CH2 Switch", "Hostless Speech DL"},
+	{"PCM_2_PB_CH1", "ADDA_UL_CH1 Switch", "Hostless Speech DL"},
+	{"PCM_2_PB_CH1", "ADDA_UL_CH2 Switch", "Hostless Speech DL"},
+	{"PCM_2_PB_CH2", "ADDA_UL_CH1 Switch", "Hostless Speech DL"},
+	{"PCM_2_PB_CH2", "ADDA_UL_CH2 Switch", "Hostless Speech DL"},
+	{"Hostless Speech UL", NULL, "PCM 2 Capture"},
+	{"Hostless Speech UL", NULL, "ADDA_UL_Mux"},
+
 	/* Hostelss FM */
 	/* connsys_i2s to hw gain 1*/
 	{"Hostless FM UL", NULL, "Connsys I2S"},
@@ -139,6 +150,25 @@ static struct snd_soc_dai_driver mtk_dai_hostless_driver[] = {
 		},
 		.capture = {
 			.stream_name = "Hostless FM UL",
+			.channels_min = 1,
+			.channels_max = 2,
+			.rates = MTK_HOSTLESS_RATES,
+			.formats = MTK_HOSTLESS_FORMATS,
+		},
+		.ops = &mtk_dai_hostless_ops,
+	},
+	{
+		.name = "Hostless Speech DAI",
+		.id = MT8186_DAI_HOSTLESS_SPEECH,
+		.playback = {
+			.stream_name = "Hostless Speech DL",
+			.channels_min = 1,
+			.channels_max = 2,
+			.rates = MTK_HOSTLESS_RATES,
+			.formats = MTK_HOSTLESS_FORMATS,
+		},
+		.capture = {
+			.stream_name = "Hostless Speech UL",
 			.channels_min = 1,
 			.channels_max = 2,
 			.rates = MTK_HOSTLESS_RATES,

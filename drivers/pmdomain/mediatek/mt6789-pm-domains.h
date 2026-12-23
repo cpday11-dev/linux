@@ -29,8 +29,8 @@ static const struct scpsys_domain_data scpsys_domain_data_mt6789[] = {
 			BUS_PROT_WR_IGN(INFRA, 0x80, 0x2a0, 0x2a4, 0x228),
 			BUS_PROT_WR_IGN(INFRA, 0x8401, 0xb84, 0xb88, 0xb90),
 		},
-		.caps = MTK_SCPD_KEEP_DEFAULT_OFF | MTK_SCPD_EXT_BUCK_ISO |
-			MTK_SCPD_ACTIVE_WAKEUP,
+		.caps = MTK_SCPD_MODEM_PWRSEQ | MTK_SCPD_EXT_BUCK_ISO |
+			MTK_SCPD_KEEP_DEFAULT_OFF | MTK_SCPD_ACTIVE_WAKEUP,
 	},
 	[MT6789_POWER_DOMAIN_CONN] = {
 		.name = "conn",

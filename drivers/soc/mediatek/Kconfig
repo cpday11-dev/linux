@@ -89,4 +89,18 @@ config MTK_SOCINFO
 	  information about the SoC to the userspace including the
 	  manufacturer name, marketing name and soc name.
 
+config MTK_CCCI_SOC
+	tristate "MediaTek MT6789 SoC CCCI modem core and CCIF0 transport"
+	depends on ARM64 && OF && HAVE_ARM_SMCCC
+	select AUXILIARY_BUS
+	select REGMAP
+	help
+	  Enables the MediaTek MT6789 (Helio G99 / Gen95) SoC CCCI modem boot,
+	  EL3 SiP SMC control, CCIF0 shared-memory ringbuffer transport,
+	  RPC/FS/Audio services, and auxiliary device registration for the
+	  WWAN port and DPMAIF network data plane driver (CONFIG_MTK_CCCI).
+
+	  To compile this driver as a module, choose M here: the module will
+	  be called mtk-ccci-soc.
+
 endmenu

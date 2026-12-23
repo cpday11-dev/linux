@@ -1088,6 +1088,15 @@
 	status = "okay";
 };
 
+&modem {
+	mediatek,power-flow-config = <0x22>;
+	mediatek,srclken-o1 = <0x200000>;
+	mediatek,sim-eint-debounce-ms = <100>;
+	vmodem-supply = <&mt6366_vmodem_reg>;
+	vsram-supply = <&mt6366_vsram_core_reg>;
+	status = "okay";
+};
+
 /*
  * Full MT6789 PSCI CPU idle and SPM deep-sleep states (parameters verified
  * against stock MT6789 DT). cluster-s2idle (0x01011f01) has min-residency

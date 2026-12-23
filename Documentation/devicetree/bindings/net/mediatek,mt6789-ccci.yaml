@@ -1,0 +1,136 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/net/mediatek,mt6789-ccci.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: MediaTek MT6789 CCCI Cellular Modem Controller
+
+maintainers:
+  - Matthias Brugger <matthias.bgg@gmail.com>
+  - AngeloGioacchino Del Regno <angelogioacchino.delregno@collabora.com>
+
+description:
+  The MediaTek Cross-Core Communication Interface (CCCI) modem controller on
+  MT6789 coordinates the integrated Gen95 (MT6295M) cellular modem via the MD
+  watchdog/RGU block, SCPSYS MD power domain, CCIF0/CCIF2 mailboxes, DPMAIF
+  data plane engine, and EMI MPU protected shared/firmware memory regions.
+
+properties:
+  compatible:
+    const: mediatek,mt6789-ccci
+
+  reg:
+    items:
+      - description: MD TOPRGU / watchdog register region
+
+  reg-names:
+    items:
+      - const: md-rgu
+
+  interrupts:
+    items:
+      - description: MD watchdog interrupt
+
+  interrupt-names:
+    items:
+      - const: md-wdt
+
+  power-domains:
+    maxItems: 1
+
+  vmodem-supply:
+    description: Modem core buck regulator supply
+
+  vsram-supply:
+    description: Modem SRAM regulator supply
+
+  mediatek,ccif:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: Phandle to the AP-MD CCIF0 mailbox node
+
+  mediatek,ccif-scp:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: Phandle to the AP-SCP CCIF2 mailbox node for CCISM
+
+  mediatek,dpmaif:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: Phandle to the DPMAIF packet DMA engine node
+
+  mediatek,scpsys:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: Phandle to the SCPSYS syscon node for SRCLKEN O1 control
+
+  mediatek,infracfg:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: Phandle to the INFRACFG_AO syscon node for CCIF0 hardware reset
+
+  mediatek,srclken-o1:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Bitmask for SPM SRCLKEN O1 modem clock request control
+
+  mediatek,power-flow-config:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Bitmask selecting SoC-specific modem power-on steps
+
+  memory-region:
+    minItems: 3
+    maxItems: 8
+    description:
+      Phandles to reserved-memory nodes for AP-MD non-cacheable SMEM,
+      AP-MD cacheable SMEM, bootloader CCCI tag memory, and optionally
+      md1img firmware DRAM regions.
+
+  memory-region-names:
+    minItems: 3
+    maxItems: 8
+    items:
+      enum:
+        - nc-smem
+        - c-smem
+        - ccci-tag
+        - md-mem0
+        - md-mem1
+        - md-mem2
+        - md-mem3
+
+required:
+  - compatible
+  - reg
+  - reg-names
+  - interrupts
+  - interrupt-names
+  - power-domains
+  - mediatek,ccif
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/interrupt-controller/arm-gic.h>
+    #include <dt-bindings/interrupt-controller/irq.h>
+    #include <dt-bindings/power/mt6789-power.h>
+    soc {
+        #address-cells = <2>;
+        #size-cells = <2>;
+
+        modem@d0cf000 {
+            compatible = "mediatek,mt6789-ccci";
+            reg = <0x00 0x0d0cf000 0x00 0x1000>;
+            reg-names = "md-rgu";
+            interrupts = <GIC_SPI 110 IRQ_TYPE_EDGE_RISING>;
+            interrupt-names = "md-wdt";
+            power-domains = <&spm MT6789_POWER_DOMAIN_MD>;
+            mediatek,ccif = <&ccif0>;
+            mediatek,ccif-scp = <&ccif2>;
+            mediatek,dpmaif = <&dpmaif>;
+            mediatek,scpsys = <&scpsys>;
+            mediatek,infracfg = <&infracfg_ao>;
+            mediatek,srclken-o1 = <0x200000>;
+            mediatek,power-flow-config = <0x12>;
+            memory-region = <&md_nc_smem>, <&md_c_smem>, <&ccci_tag_mem>;
+            memory-region-names = "nc-smem", "c-smem", "ccci-tag";
+            vmodem-supply = <&mt6366_vmodem_reg>;
+            vsram-supply = <&mt6366_vsram_core_reg>;
+        };
+    };
