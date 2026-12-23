@@ -205,6 +205,14 @@ config MTK_ADSP_IPC
 	  ADSP exists on some mtk processors.
 	  Client might use shared memory to exchange information with ADSP.
 
+config MTK_VIDEOLFB_SIMPLEFB
+	bool "Bridge MediaTek LK videolfb to simple-framebuffer"
+	depends on OF && (ARCH_MEDIATEK || COMPILE_TEST)
+	help
+	  Read the runtime framebuffer address injected by MediaTek LK into
+	  /chosen/atag,videolfb-fb_base_{l,h} and register a standard
+	  simple-framebuffer platform device for simpledrm.
+
 config SYSFB
 	bool
 	select BOOT_VESA_SUPPORT
