@@ -594,11 +594,18 @@ static int ilitek_process_and_report_tddi_v3(struct ilitek_ts_data *ts)
 	return 0;
 }
 
+#define ILITEK_TDDI_V3_CMD_PRE			0xF6
+#define ILITEK_TDDI_V3_CMD_GET_PANEL_INFO	0x29
+
 static int ilitek_tddi_v3_read_tp_info(struct ilitek_ts_data *ts)
 {
-	u8 cmd = ILITEK_TP_CMD_GET_TP_RES;
+	u8 pre_tp[2] = { ILITEK_TDDI_V3_CMD_PRE, ILITEK_TP_CMD_GET_TP_RES };
+	u8 cmd_tp = ILITEK_TP_CMD_GET_TP_RES;
+	u8 cmd_panel = ILITEK_TDDI_V3_CMD_GET_PANEL_INFO;
 	u8 outbuf[20] = {};
-	int error;
+	u16 panel_wid = 0, panel_hei = 0;
+	u8 trans_xy = 0;
+	int error, attempt;
 
 	ts->screen_min_x = 0;
 	ts->screen_min_y = 0;
@@ -607,7 +614,10 @@ static int ilitek_tddi_v3_read_tp_info(struct ilitek_ts_data *ts)
 	ts->max_tp = ILITEK_TDDI_V3_MAX_POINT;
 	ts->reset_time = 200;
 
-	error = ilitek_i2c_write_and_read(ts, &cmd, 1, 10, outbuf, 16);
+	/* Query TP_INFO (0x20) with TDDI V3 0xF6 prefix for raw range & max_tp */
+	error = ilitek_i2c_write_and_read(ts, pre_tp, sizeof(pre_tp), 10, NULL, 0);
+	if (!error)
+		error = ilitek_i2c_write_and_read(ts, &cmd_tp, 1, 10, outbuf, 16);
 	if (!error && outbuf[0] == ILITEK_TP_CMD_GET_TP_RES) {
 		u16 max_x = get_unaligned_le16(outbuf + 3);
 		u16 max_y = get_unaligned_le16(outbuf + 5);
@@ -623,10 +633,33 @@ static int ilitek_tddi_v3_read_tp_info(struct ilitek_ts_data *ts)
 			ts->max_tp = max_tp;
 	}
 
+	/*
+	 * Query PANEL_INFO (0x29): when trans_xy == 1, the firmware already
+	 * reports 0x5B coordinates in pixel space [0..panel_wid-1] x [0..panel_hei-1].
+	 */
+	for (attempt = 0; attempt < 3; attempt++) {
+		memset(outbuf, 0, sizeof(outbuf));
+		error = ilitek_i2c_write_and_read(ts, &cmd_panel, 1, 10, outbuf, 8);
+		if (!error && outbuf[0] == ILITEK_TDDI_V3_CMD_GET_PANEL_INFO) {
+			panel_wid = get_unaligned_be16(outbuf + 1);
+			panel_hei = get_unaligned_be16(outbuf + 3);
+			trans_xy = outbuf[5];
+			if (trans_xy && panel_wid > 0 && panel_hei > 0) {
+				ts->screen_min_x = 0;
+				ts->screen_min_y = 0;
+				ts->screen_max_x = panel_wid - 1;
+				ts->screen_max_y = panel_hei - 1;
+			}
+			break;
+		}
+		fsleep(10000);
+	}
+
 	dev_info(&ts->client->dev,
-		 "ILITEK TDDI V3: X[%d..%d] Y[%d..%d] max_tp=%d\n",
+		 "ILITEK TDDI V3: X[%d..%d] Y[%d..%d] max_tp=%d (panel=%ux%u trans_xy=%u)\n",
 		 ts->screen_min_x, ts->screen_max_x,
-		 ts->screen_min_y, ts->screen_max_y, ts->max_tp);
+		 ts->screen_min_y, ts->screen_max_y, ts->max_tp,
+		 panel_wid, panel_hei, trans_xy);
 	return 0;
 }
 

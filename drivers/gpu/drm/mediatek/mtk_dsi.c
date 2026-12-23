@@ -733,6 +733,36 @@ static int mtk_dsi_poweron(struct mtk_dsi *dsi)
 		goto err_disable_engine_clk;
 	}
 
+	/*
+	 * If bootloader (LK) left DSI active in video mode, perform the same
+	 * clean DSI/PHY poweroff->poweron cycle as mtk_dsi_poweroff() so
+	 * first-boot DCS/generic panel init commands succeed without timeouts.
+	 */
+	if (readl(dsi->regs + DSI_CON_CTRL) & DSI_EN) {
+		writel(0, dsi->regs + DSI_INTEN);
+		mtk_dsi_stop(dsi);
+		mtk_dsi_set_cmd_mode(dsi);
+		usleep_range(20000, 25000);
+		mtk_dsi_reset_engine(dsi);
+		mtk_dsi_lane0_ulp_mode_enter(dsi);
+		mtk_dsi_clk_ulp_mode_enter(dsi);
+		writel(0, dsi->regs + DSI_TXRX_CTRL);
+		writel(0, dsi->regs + DSI_INTSTA);
+		mtk_dsi_disable(dsi);
+		clk_disable_unprepare(dsi->digital_clk);
+		clk_disable_unprepare(dsi->engine_clk);
+		phy_power_off(dsi->phy);
+		usleep_range(2000, 3000);
+
+		phy_power_on(dsi->phy);
+		ret = clk_prepare_enable(dsi->engine_clk);
+		if (ret < 0)
+			goto err_phy_power_off;
+		ret = clk_prepare_enable(dsi->digital_clk);
+		if (ret < 0)
+			goto err_disable_engine_clk;
+	}
+
 	mtk_dsi_enable(dsi);
 
 	if (dsi->driver_data->has_shadow_ctl)
@@ -747,6 +777,7 @@ static int mtk_dsi_poweron(struct mtk_dsi *dsi)
 	mtk_dsi_ps_control(dsi, true);
 	mtk_dsi_set_vm_cmd(dsi);
 	mtk_dsi_config_vdo_timing(dsi);
+	writel(0, dsi->regs + DSI_INTSTA);
 	mtk_dsi_set_interrupt_enable(dsi);
 
 	return 0;

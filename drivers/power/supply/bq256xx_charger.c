@@ -1618,12 +1618,14 @@ static int bq256xx_power_supply_init(struct bq256xx_device *bq,
 		return PTR_ERR(bq->charger);
 	}
 
-	bq->battery = devm_power_supply_register(bq->dev,
-						      &bq256xx_battery_desc,
-						      psy_cfg);
-	if (IS_ERR(bq->battery)) {
-		dev_err(dev, "power supply register battery failed\n");
-		return PTR_ERR(bq->battery);
+	if (!device_property_read_bool(dev, "ti,no-battery-psy")) {
+		bq->battery = devm_power_supply_register(bq->dev,
+							 &bq256xx_battery_desc,
+							 psy_cfg);
+		if (IS_ERR(bq->battery)) {
+			dev_err(dev, "power supply register battery failed\n");
+			return PTR_ERR(bq->battery);
+		}
 	}
 	return 0;
 }
@@ -1692,6 +1694,8 @@ static int bq256xx_hw_init(struct bq256xx_device *bq)
 		return ret;
 
 	ret = bq->chip_info->bq256xx_set_ichg(bq,
+				bat_info->constant_charge_current_max_ua > 0 ?
+				bat_info->constant_charge_current_max_ua :
 				bq->chip_info->bq256xx_def_ichg);
 	if (ret)
 		return ret;
@@ -1702,6 +1706,8 @@ static int bq256xx_hw_init(struct bq256xx_device *bq)
 		return ret;
 
 	ret = bq->chip_info->bq256xx_set_vbatreg(bq,
+				bat_info->constant_charge_voltage_max_uv > 0 ?
+				bat_info->constant_charge_voltage_max_uv :
 				bq->chip_info->bq256xx_def_vbatreg);
 	if (ret)
 		return ret;

@@ -6,6 +6,7 @@
 /dts-v1/;
 
 #include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/iio/adc/mediatek,mt6358-auxadc.h>
 #include <dt-bindings/input/input.h>
 #include <dt-bindings/interrupt-controller/irq.h>
 #include <dt-bindings/pinctrl/mediatek,mt6789-pinfunc.h>
@@ -101,6 +102,49 @@
 		max-microvolt = <3300000>;
 	};
 
+	bat: battery {
+		compatible = "simple-battery";
+		device-chemistry = "lithium-ion";
+		charge-full-design-microamp-hours = <2946000>;
+		constant-charge-current-max-microamp = <2000000>;
+		constant-charge-voltage-max-microvolt = <4384000>;
+		precharge-current-microamp = <180000>;
+		charge-term-current-microamp = <180000>;
+		voltage-min-design-microvolt = <3400000>;
+		voltage-max-design-microvolt = <4400000>;
+		ocv-capacity-celsius = <25>;
+		ocv-capacity-table-0 =
+			<4372000 100>,
+			<4276900 95>,
+			<4220000 90>,
+			<4163800 85>,
+			<4098000 80>,
+			<4038100 75>,
+			<3988000 70>,
+			<3938600 65>,
+			<3881000 60>,
+			<3829400 55>,
+			<3791400 50>,
+			<3738400 45>,
+			<3713500 40>,
+			<3697300 35>,
+			<3677600 30>,
+			<3650700 25>,
+			<3628100 20>,
+			<3606400 15>,
+			<3538100 10>,
+			<3463200 5>,
+			<3400000 0>;
+	};
+
+	fuel-gauge {
+		compatible = "adc-battery";
+		io-channels = <&pmic_adc MT6358_AUXADC_BATADC>;
+		io-channel-names = "voltage";
+		monitored-battery = <&bat>;
+		power-supplies = <&upm6922_chg>;
+	};
+
 	reg_vsys: regulator-vsys {
 		compatible = "regulator-fixed";
 		regulator-name = "vsys";
@@ -189,6 +233,11 @@
 		interrupt-controller;
 		interrupts-extended = <&pio 137 IRQ_TYPE_LEVEL_HIGH>;
 		#interrupt-cells = <2>;
+
+		pmic_adc: adc {
+			compatible = "mediatek,mt6358-auxadc";
+			#io-channel-cells = <1>;
+		};
 
 		mt6366_regulator: mt6366-regulator {
 			compatible = "mediatek,mt6366-regulator", "mediatek,mt6358-regulator";
@@ -685,6 +734,19 @@
 	pinctrl-names = "default";
 	pinctrl-0 = <&i2c5_pins_default>;
 	clock-frequency = <400000>;
+
+	upm6922_chg: charger@6b {
+		compatible = "ti,bq25601";
+		reg = <0x6b>;
+		interrupt-parent = <&pio>;
+		interrupts = <4 IRQ_TYPE_EDGE_FALLING>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&chg_pins_default>;
+		monitored-battery = <&bat>;
+		input-voltage-limit-microvolt = <4300000>;
+		input-current-limit-microamp = <2000000>;
+		ti,no-battery-psy;
+	};
 };
 
 &i2c6 {
@@ -778,6 +840,19 @@
 			pinmux = <PINMUX_GPIO140__FUNC_SCL5>,
 				 <PINMUX_GPIO141__FUNC_SDA5>;
 			bias-pull-up;
+		};
+	};
+
+	chg_pins_default: chg-pins {
+		pins-irq {
+			pinmux = <PINMUX_GPIO4__FUNC_GPIO4>;
+			input-enable;
+			bias-pull-up;
+		};
+
+		pins-ce {
+			pinmux = <PINMUX_GPIO3__FUNC_GPIO3>;
+			output-low;
 		};
 	};
 

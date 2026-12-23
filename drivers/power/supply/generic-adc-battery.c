@@ -21,6 +21,7 @@
 #include <linux/devm-helpers.h>
 
 #define JITTER_DEFAULT 10 /* hope 10ms is enough */
+#define GAB_POLL_INTERVAL_MS 15000
 
 enum gab_chan_type {
 	GAB_VOLTAGE = 0,
@@ -47,6 +48,7 @@ struct gab {
 	struct iio_channel *channel[GAB_MAX_CHAN_TYPE];
 	struct delayed_work bat_work;
 	int status;
+	int last_capacity;
 	struct gpio_desc *charge_finished;
 };
 
@@ -64,6 +66,7 @@ static void gab_ext_power_changed(struct power_supply *psy)
 
 static const enum power_supply_property gab_props[] = {
 	POWER_SUPPLY_PROP_STATUS,
+	POWER_SUPPLY_PROP_PRESENT,
 };
 
 /*
@@ -103,6 +106,27 @@ static int gab_read_channel(struct gab *adc_bat, enum gab_chan_type channel,
 	return 0;
 }
 
+static int gab_get_capacity(struct gab *adc_bat, int *cap)
+{
+	struct power_supply_battery_info *bi = adc_bat->psy->battery_info;
+	int vbat_uv, ret;
+
+	if (!bi || !adc_bat->channel[GAB_VOLTAGE])
+		return -EINVAL;
+
+	if (adc_bat->status == POWER_SUPPLY_STATUS_FULL) {
+		*cap = 100;
+		return 0;
+	}
+
+	ret = gab_read_channel(adc_bat, GAB_VOLTAGE, &vbat_uv);
+	if (ret < 0)
+		return ret;
+
+	*cap = clamp(power_supply_batinfo_ocv2cap(bi, vbat_uv, 25), 0, 100);
+	return 0;
+}
+
 static int gab_get_property(struct power_supply *psy,
 		enum power_supply_property psp, union power_supply_propval *val)
 {
@@ -112,6 +136,11 @@ static int gab_get_property(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_STATUS:
 		val->intval = adc_bat->status;
 		return 0;
+	case POWER_SUPPLY_PROP_PRESENT:
+		val->intval = 1;
+		return 0;
+	case POWER_SUPPLY_PROP_CAPACITY:
+		return gab_get_capacity(adc_bat, &val->intval);
 	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
 		return gab_read_channel(adc_bat, GAB_VOLTAGE, &val->intval);
 	case POWER_SUPPLY_PROP_CURRENT_NOW:
@@ -129,21 +158,50 @@ static void gab_work(struct work_struct *work)
 {
 	struct gab *adc_bat;
 	struct delayed_work *delayed_work;
-	int status;
+	int status, cap = -1, vbat_uv = 0;
+	bool changed = false;
 
 	delayed_work = to_delayed_work(work);
 	adc_bat = container_of(delayed_work, struct gab, bat_work);
 	status = adc_bat->status;
 
-	if (power_supply_am_i_supplied(adc_bat->psy) <= 0)
-		adc_bat->status =  POWER_SUPPLY_STATUS_DISCHARGING;
-	else if (gab_charge_finished(adc_bat))
+	if (power_supply_am_i_supplied(adc_bat->psy) <= 0) {
+		adc_bat->status = POWER_SUPPLY_STATUS_DISCHARGING;
+	} else if (gab_charge_finished(adc_bat)) {
 		adc_bat->status = POWER_SUPPLY_STATUS_NOT_CHARGING;
-	else
-		adc_bat->status = POWER_SUPPLY_STATUS_CHARGING;
+	} else {
+		struct power_supply_battery_info *bi = adc_bat->psy->battery_info;
+		int full_uv = 0;
+
+		if (bi) {
+			if (bi->constant_charge_voltage_max_uv > 0)
+				full_uv = bi->constant_charge_voltage_max_uv - 15000;
+			else if (bi->voltage_max_design_uv > 0)
+				full_uv = bi->voltage_max_design_uv - 30000;
+		}
+
+		if (full_uv > 0 &&
+		    adc_bat->channel[GAB_VOLTAGE] &&
+		    gab_read_channel(adc_bat, GAB_VOLTAGE, &vbat_uv) == 0 &&
+		    vbat_uv >= full_uv)
+			adc_bat->status = POWER_SUPPLY_STATUS_FULL;
+		else
+			adc_bat->status = POWER_SUPPLY_STATUS_CHARGING;
+	}
 
 	if (status != adc_bat->status)
+		changed = true;
+
+	if (gab_get_capacity(adc_bat, &cap) == 0 && cap != adc_bat->last_capacity) {
+		adc_bat->last_capacity = cap;
+		changed = true;
+	}
+
+	if (changed)
 		power_supply_changed(adc_bat->psy);
+
+	schedule_delayed_work(&adc_bat->bat_work,
+			      msecs_to_jiffies(GAB_POLL_INTERVAL_MS));
 }
 
 static irqreturn_t gab_charged(int irq, void *dev_id)
@@ -187,7 +245,7 @@ static int gab_probe(struct platform_device *pdev)
 	 * the extra configurable properties received from platform data.
 	 */
 	properties = devm_kzalloc_objs(&pdev->dev, *properties,
-				       ARRAY_SIZE(gab_props) + ARRAY_SIZE(gab_chan_name));
+				       ARRAY_SIZE(gab_props) + ARRAY_SIZE(gab_chan_name) + 1);
 	if (!properties)
 		return -ENOMEM;
 
@@ -221,6 +279,12 @@ static int gab_probe(struct platform_device *pdev)
 	/* none of the channels are supported so let's bail out */
 	if (!any)
 		return dev_err_probe(&pdev->dev, -ENODEV, "Failed to get any ADC channel\n");
+
+	if (adc_bat->channel[GAB_VOLTAGE] &&
+	    of_property_present(pdev->dev.of_node, "monitored-battery"))
+		properties[index++] = POWER_SUPPLY_PROP_CAPACITY;
+
+	adc_bat->last_capacity = -1;
 
 	/*
 	 * Total number of properties is equal to static properties
