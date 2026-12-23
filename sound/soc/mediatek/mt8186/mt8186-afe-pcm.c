@@ -12,6 +12,7 @@
 #include <linux/of_address.h>
 #include <linux/of_reserved_mem.h>
 #include <linux/pm_runtime.h>
+#include <linux/property.h>
 #include <linux/reset.h>
 #include <sound/soc.h>
 
@@ -2630,6 +2631,51 @@ static const struct regmap_config mt8186_afe_regmap_config = {
 	.cache_type = REGCACHE_FLAT,
 };
 
+static bool mt6789_is_volatile_reg(struct device *dev, unsigned int reg)
+{
+	switch (reg) {
+	case AFE_AGENT_ON:
+		return true;
+	case AFE_DL1_END:
+	case AFE_DL2_END:
+	case AFE_DL3_END:
+	case AFE_DL4_END:
+	case AFE_DL5_END:
+	case AFE_DL6_END:
+	case AFE_DL7_END:
+	case AFE_DL8_END:
+	case AFE_DL12_END:
+	case AFE_VUL_END:
+	case AFE_VUL12_END:
+	case AFE_VUL2_END:
+	case AFE_VUL3_END:
+	case AFE_VUL4_END:
+	case AFE_VUL5_END:
+	case AFE_VUL6_END:
+	case AFE_AWB_END:
+	case AFE_AWB2_END:
+	case AFE_DAI_END:
+	case AFE_DAI2_END:
+	case AFE_MOD_DAI_END:
+		return false;
+	default:
+		return mt8186_is_volatile_reg(dev, reg);
+	}
+}
+
+static const struct regmap_config mt6789_afe_regmap_config = {
+	.reg_bits = 32,
+	.reg_stride = 4,
+	.val_bits = 32,
+
+	.volatile_reg = mt6789_is_volatile_reg,
+
+	.max_register = MT6789_AFE_MAX_REGISTER,
+	.num_reg_defaults_raw = MT6789_AFE_MAX_REGISTER / 4 + 1,
+
+	.cache_type = REGCACHE_FLAT,
+};
+
 static irqreturn_t mt8186_afe_irq_handler(int irq_id, void *dev)
 {
 	struct mtk_base_afe *afe = dev;
@@ -2816,13 +2862,37 @@ static const dai_register_cb dai_register_cbs[] = {
 	mt8186_dai_memif_register,
 };
 
+struct mt8186_afe_soc_data {
+	u32 memif_enable_reg;
+	const struct regmap_config *regmap_cfg;
+	bool reset_optional;
+};
+
+static const struct mt8186_afe_soc_data mt8186_afe_soc_data = {
+	.memif_enable_reg = AFE_DAC_CON0,
+	.regmap_cfg = &mt8186_afe_regmap_config,
+	.reset_optional = false,
+};
+
+static const struct mt8186_afe_soc_data mt6789_afe_soc_data = {
+	.memif_enable_reg = AFE_AGENT_ON,
+	.regmap_cfg = &mt6789_afe_regmap_config,
+	.reset_optional = true,
+};
+
 static int mt8186_afe_pcm_dev_probe(struct platform_device *pdev)
 {
 	struct mtk_base_afe *afe;
 	struct mt8186_afe_private *afe_priv;
 	struct reset_control *rstc;
 	struct device *dev = &pdev->dev;
+	const struct mt8186_afe_soc_data *soc_data;
+	struct mtk_base_memif_data *mdata = NULL;
 	int i, ret, irq_id;
+
+	soc_data = device_get_match_data(dev);
+	if (!soc_data)
+		soc_data = &mt8186_afe_soc_data;
 
 	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(34));
 	if (ret)
@@ -2862,8 +2932,18 @@ static int mt8186_afe_pcm_dev_probe(struct platform_device *pdev)
 	if (!afe->memif)
 		return -ENOMEM;
 
+	if (soc_data->memif_enable_reg != AFE_DAC_CON0) {
+		mdata = devm_kmemdup(dev, memif_data, sizeof(memif_data),
+				     GFP_KERNEL);
+		if (!mdata)
+			return -ENOMEM;
+
+		for (i = 0; i < afe->memif_size; i++)
+			mdata[i].enable_reg = soc_data->memif_enable_reg;
+	}
+
 	for (i = 0; i < afe->memif_size; i++) {
-		afe->memif[i].data = &memif_data[i];
+		afe->memif[i].data = mdata ? &mdata[i] : &memif_data[i];
 		afe->memif[i].irq_usage = memif_irq_usage[i];
 		afe->memif[i].const_irq = 1;
 	}
@@ -2910,13 +2990,19 @@ static int mt8186_afe_pcm_dev_probe(struct platform_device *pdev)
 		return dev_err_probe(dev, ret, "mtk_afe_combine_sub_dai fail\n");
 
 	/* reset controller to reset audio regs before regmap cache */
-	rstc = devm_reset_control_get_exclusive(dev, "audiosys");
+	if (soc_data->reset_optional)
+		rstc = devm_reset_control_get_optional_exclusive(dev,
+								 "audiosys");
+	else
+		rstc = devm_reset_control_get_exclusive(dev, "audiosys");
 	if (IS_ERR(rstc))
 		return dev_err_probe(dev, PTR_ERR(rstc), "could not get audiosys reset\n");
 
-	ret = reset_control_reset(rstc);
-	if (ret)
-		return dev_err_probe(dev, ret, "failed to trigger audio reset\n");
+	if (rstc) {
+		ret = reset_control_reset(rstc);
+		if (ret)
+			return dev_err_probe(dev, ret, "failed to trigger audio reset\n");
+	}
 
 	/* enable clock for regcache get default value from hw */
 	afe_priv->pm_runtime_bypass_reg_ctl = true;
@@ -2930,7 +3016,7 @@ static int mt8186_afe_pcm_dev_probe(struct platform_device *pdev)
 		return dev_err_probe(dev, ret, "failed to resume device\n");
 
 	afe->regmap = devm_regmap_init_mmio(dev, afe->base_addr,
-					    &mt8186_afe_regmap_config);
+					    soc_data->regmap_cfg);
 	if (IS_ERR(afe->regmap)) {
 		ret = PTR_ERR(afe->regmap);
 		goto err_pm_disable;
@@ -2977,12 +3063,15 @@ err_pm_disable:
 }
 
 static const struct of_device_id mt8186_afe_pcm_dt_match[] = {
-	{ .compatible = "mediatek,mt8186-sound", },
+	{ .compatible = "mediatek,mt8186-sound", .data = &mt8186_afe_soc_data },
+	{ .compatible = "mediatek,mt6789-sound", .data = &mt6789_afe_soc_data },
 	{},
 };
 MODULE_DEVICE_TABLE(of, mt8186_afe_pcm_dt_match);
 
 static const struct dev_pm_ops mt8186_afe_pm_ops = {
+	LATE_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend,
+				 pm_runtime_force_resume)
 	RUNTIME_PM_OPS(mt8186_afe_runtime_suspend,
 		       mt8186_afe_runtime_resume, NULL)
 };

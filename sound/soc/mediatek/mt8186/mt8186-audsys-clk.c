@@ -8,6 +8,7 @@
 #include <linux/clk.h>
 #include <linux/clk-provider.h>
 #include <linux/clkdev.h>
+#include <linux/of.h>
 #include "mt8186-afe-common.h"
 #include "mt8186-audsys-clk.h"
 #include "mt8186-audsys-clkid.h"
@@ -107,6 +108,26 @@ static void mt8186_audsys_clk_unregister(void *data)
 	}
 }
 
+static const char *mt8186_audsys_parent_name(struct mtk_base_afe *afe,
+					     const char *parent_name)
+{
+	if (!of_device_is_compatible(afe->dev->of_node, "mediatek,mt6789-sound"))
+		return parent_name;
+
+	if (!strcmp(parent_name, "top_audio"))
+		return "audio_ck";
+	if (!strcmp(parent_name, "top_aud_engen1"))
+		return "aud_engen1_ck";
+	if (!strcmp(parent_name, "top_aud_engen2"))
+		return "aud_engen2_ck";
+	if (!strcmp(parent_name, "top_audio_h"))
+		return "audio_h_ck";
+	if (!strcmp(parent_name, "top_aud_1"))
+		return "aud_1_sel";
+
+	return parent_name;
+}
+
 int mt8186_audsys_clk_register(struct mtk_base_afe *afe)
 {
 	struct mt8186_afe_private *afe_priv = afe->platform_priv;
@@ -122,8 +143,9 @@ int mt8186_audsys_clk_register(struct mtk_base_afe *afe)
 
 	for (i = 0; i < ARRAY_SIZE(aud_clks); i++) {
 		const struct afe_gate *gate = &aud_clks[i];
+		const char *parent = mt8186_audsys_parent_name(afe, gate->parent_name);
 
-		clk = clk_register_gate(afe->dev, gate->name, gate->parent_name,
+		clk = clk_register_gate(afe->dev, gate->name, parent,
 					gate->flags, afe->base_addr + gate->reg,
 					gate->bit, gate->cg_flags, NULL);
 

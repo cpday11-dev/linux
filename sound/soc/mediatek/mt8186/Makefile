@@ -19,3 +19,4 @@ snd-soc-mt8186-afe-y := \
 
 obj-$(CONFIG_SND_SOC_MT8186) += snd-soc-mt8186-afe.o
 obj-$(CONFIG_SND_SOC_MT8186_MT6366) += mt8186-mt6366.o
+obj-$(CONFIG_SND_SOC_MT6789_MT6366) += mt6789-mt6366.o
