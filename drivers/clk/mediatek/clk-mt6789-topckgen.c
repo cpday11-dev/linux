@@ -643,8 +643,9 @@ static const struct mtk_mux top_muxes[] = {
 			0x18 , 0 , 3 ,0x04 , 0 ),
 	MUX_CLR_SET_UPD(CLK_TOP_SPM_SEL , "spm_sel", spm_parents , 0x10, 0x14,
 			0x18 , 8 , 2 , 0x04 , 1 ),
-	MUX_GATE_CLR_SET_UPD(CLK_TOP_SCP_SEL , "scp_sel", scp_parents , 0x10, 0x14,
-			     0x18 , 16 , 3 , 23 , 0x04 , 2 ),
+	MUX_GATE_CLR_SET_UPD_FLAGS(CLK_TOP_SCP_SEL , "scp_sel", scp_parents , 0x10, 0x14,
+				   0x18 , 16 , 3 , 23 , 0x04 , 2,
+				   CLK_IS_CRITICAL | CLK_SET_RATE_PARENT),
 	MUX_CLR_SET_UPD(CLK_TOP_BUS_AXIMEM_SEL , "bus_aximem_sel", bus_aximem_parents , 0x10, 0x14,
 			0x18 , 24 , 3 , 0x04 , 3 ),
 	/* CLK_CFG_1 */

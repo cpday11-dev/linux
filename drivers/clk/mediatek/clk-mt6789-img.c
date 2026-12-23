@@ -23,13 +23,14 @@ static const struct mtk_gate_regs imgsys_cg_regs = {
 		.regs = &imgsys_cg_regs,			\
 		.shift = _shift,			\
 		.ops = &mtk_clk_gate_ops_setclr,	\
+		.flags = CLK_IGNORE_UNUSED,		\
 	}
 
 static const struct mtk_gate imgsys_clks[] = {
-	GATE_IMGSYS(CLK_IMGSYS_LARB9, "imgsys_larb9", "img_ck", 0),
-	GATE_IMGSYS(CLK_IMGSYS_LARB10, "imgsys_larb10", "img_ck", 1),
-	GATE_IMGSYS(CLK_IMGSYS_DIP, "imgsys_dip", "img_ck", 2),
-	GATE_IMGSYS(CLK_IMGSYS_GALS, "imgsys_gals", "img_ck", 12),
+	GATE_IMGSYS(CLK_IMGSYS_LARB9, "imgsys_larb9", "img1_ck", 0),
+	GATE_IMGSYS(CLK_IMGSYS_LARB10, "imgsys_larb10", "img1_ck", 1),
+	GATE_IMGSYS(CLK_IMGSYS_DIP, "imgsys_dip", "img1_ck", 2),
+	GATE_IMGSYS(CLK_IMGSYS_GALS, "imgsys_gals", "img1_ck", 12),
 };
 
 static const struct mtk_clk_desc imgsys_desc = {
@@ -50,6 +51,7 @@ static const struct mtk_gate_regs ipe_cg_regs = {
 		.regs = &ipe_cg_regs,			\
 		.shift = _shift,			\
 		.ops = &mtk_clk_gate_ops_setclr,	\
+		.flags = CLK_IGNORE_UNUSED,		\
 	}
 
 static const struct mtk_gate ipe_clks[] = {

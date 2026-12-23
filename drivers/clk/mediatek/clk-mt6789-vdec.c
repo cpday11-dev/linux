@@ -41,6 +41,7 @@ static const struct mtk_gate_regs vde23_cg_regs = {
 		.regs = &vde20_cg_regs,			\
 		.shift = _shift,			\
 		.ops = &mtk_clk_gate_ops_setclr_inv,	\
+		.flags = CLK_IGNORE_UNUSED,		\
 	}
 
 #define GATE_VDE21(_id, _name, _parent, _shift) {	\
@@ -50,6 +51,7 @@ static const struct mtk_gate_regs vde23_cg_regs = {
 		.regs = &vde21_cg_regs,			\
 		.shift = _shift,			\
 		.ops = &mtk_clk_gate_ops_no_setclr_inv,	\
+		.flags = CLK_IGNORE_UNUSED,		\
 	}
 
 #define GATE_VDE22(_id, _name, _parent, _shift) {	\
@@ -59,6 +61,7 @@ static const struct mtk_gate_regs vde23_cg_regs = {
 		.regs = &vde22_cg_regs,			\
 		.shift = _shift,			\
 		.ops = &mtk_clk_gate_ops_setclr_inv,	\
+		.flags = CLK_IGNORE_UNUSED,		\
 	}
 
 #define GATE_VDE23(_id, _name, _parent, _shift) {	\
@@ -68,6 +71,7 @@ static const struct mtk_gate_regs vde23_cg_regs = {
 		.regs = &vde23_cg_regs,			\
 		.shift = _shift,			\
 		.ops = &mtk_clk_gate_ops_setclr_inv,	\
+		.flags = CLK_IGNORE_UNUSED,		\
 	}
 
 static const struct mtk_gate vde2_clks[] = {

@@ -55,14 +55,18 @@ static const struct mtk_gate_regs infra_ao5_cg_regs = {
 		.ops = &mtk_clk_gate_ops_setclr,	\
 	}
 
-#define GATE_IFRAO1(_id, _name, _parent, _shift) {	\
+#define GATE_IFRAO1_FLAGS(_id, _name, _parent, _shift, _flags) {	\
 		.id = _id,				\
 		.name = _name,				\
 		.parent_name = _parent,			\
-		.regs = &infra_ao1_cg_regs,			\
+		.regs = &infra_ao1_cg_regs,		\
 		.shift = _shift,			\
 		.ops = &mtk_clk_gate_ops_setclr,	\
+		.flags = _flags,			\
 	}
+
+#define GATE_IFRAO1(_id, _name, _parent, _shift)	\
+	GATE_IFRAO1_FLAGS(_id, _name, _parent, _shift, 0)
 
 #define GATE_IFRAO2(_id, _name, _parent, _shift) {	\
 		.id = _id,				\
@@ -82,14 +86,18 @@ static const struct mtk_gate_regs infra_ao5_cg_regs = {
 		.ops = &mtk_clk_gate_ops_setclr,	\
 	}
 
-#define GATE_IFRAO4(_id, _name, _parent, _shift) {	\
+#define GATE_IFRAO4_FLAGS(_id, _name, _parent, _shift, _flags) {	\
 		.id = _id,				\
 		.name = _name,				\
 		.parent_name = _parent,			\
-		.regs = &infra_ao4_cg_regs,			\
+		.regs = &infra_ao4_cg_regs,		\
 		.shift = _shift,			\
 		.ops = &mtk_clk_gate_ops_setclr,	\
+		.flags = _flags,			\
 	}
+
+#define GATE_IFRAO4(_id, _name, _parent, _shift)	\
+	GATE_IFRAO4_FLAGS(_id, _name, _parent, _shift, 0)
 
 #define GATE_IFRAO5(_id, _name, _parent, _shift) {	\
 		.id = _id,				\
@@ -127,7 +135,8 @@ static const struct mtk_gate infra_ao_clks[] = {
 	GATE_IFRAO1(CLK_IFRAO_MSDC1, "ifrao_msdc1" , "axi_ck" , 4),
 	GATE_IFRAO1(CLK_IFRAO_MSDC0_SRC, "ifrao_msdc0_clk" , "msdc50_0_ck" , 6),
 	GATE_IFRAO1(CLK_IFRAO_AUXADC, "ifrao_auxadc" , "f26m_ck" , 10),
-	GATE_IFRAO1(CLK_IFRAO_CPUM, "ifrao_cpum" , "axi_ck" , 11),
+	GATE_IFRAO1_FLAGS(CLK_IFRAO_CPUM, "ifrao_cpum", "axi_ck", 11,
+			  CLK_IS_CRITICAL),
 	GATE_IFRAO1(CLK_IFRAO_CCIF1_AP, "ifrao_ccif1_ap" , "axi_ck" , 12),
 	GATE_IFRAO1(CLK_IFRAO_CCIF1_MD, "ifrao_ccif1_md" , "axi_ck" , 13),
 	GATE_IFRAO1(CLK_IFRAO_AUXADC_MD, "ifrao_auxadc_md" , "f26m_ck" , 14),
@@ -166,7 +175,8 @@ static const struct mtk_gate infra_ao_clks[] = {
 	GATE_IFRAO3(CLK_IFRAO_SPI6_CK, "ifrao_spi6_ck" , "spi_ck" , 30),
 	GATE_IFRAO3(CLK_IFRAO_SPI7_CK, "ifrao_spi7_ck" , "spi_ck" , 31),
 	/* IFRAO4 */
-	GATE_IFRAO4(CLK_IFRAO_66MP_BUS_MCLK_CKP, "ifrao_66mp_mclkp" , "axi_ck" , 2),
+	GATE_IFRAO4_FLAGS(CLK_IFRAO_66MP_BUS_MCLK_CKP, "ifrao_66mp_mclkp",
+			  "axi_ck", 2, CLK_IS_CRITICAL),
 	/* IFRAO5 */
 	GATE_IFRAO5(CLK_IFRAO_AP_DMA, "ifrao_ap_dma" , "apdma_ck" , 31),
 };

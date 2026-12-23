@@ -23,6 +23,7 @@ static const struct mtk_gate_regs cam_m_cg_regs = {
 		.regs = &cam_m_cg_regs,			\
 		.shift = _shift,			\
 		.ops = &mtk_clk_gate_ops_setclr,	\
+		.flags = CLK_IGNORE_UNUSED,		\
 	}
 
 static const struct mtk_gate cam_m_clks[] = {
@@ -57,6 +58,7 @@ static const struct mtk_gate_regs cam_ra_cg_regs = {
 		.regs = &cam_ra_cg_regs,			\
 		.shift = _shift,			\
 		.ops = &mtk_clk_gate_ops_setclr,	\
+		.flags = CLK_IGNORE_UNUSED,		\
 	}
 
 static const struct mtk_gate cam_ra_clks[] = {
@@ -83,6 +85,7 @@ static const struct mtk_gate_regs cam_rb_cg_regs = {
 		.regs = &cam_rb_cg_regs,			\
 		.shift = _shift,			\
 		.ops = &mtk_clk_gate_ops_setclr,	\
+		.flags = CLK_IGNORE_UNUSED,		\
 	}
 
 static const struct mtk_gate cam_rb_clks[] = {

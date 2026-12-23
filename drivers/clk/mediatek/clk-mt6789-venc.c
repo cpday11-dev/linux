@@ -23,6 +23,7 @@ static const struct mtk_gate_regs ven1_cg_regs = {
 		.regs = &ven1_cg_regs,			\
 		.shift = _shift,			\
 		.ops = &mtk_clk_gate_ops_setclr_inv,	\
+		.flags = CLK_IGNORE_UNUSED,		\
 	}
 
 static const struct mtk_gate ven1_clks[] = {

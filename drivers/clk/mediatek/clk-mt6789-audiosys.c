@@ -29,6 +29,7 @@ static const struct mtk_gate_regs afe1_cg_regs = {
 		.regs = &afe0_cg_regs,			\
 		.shift = _shift,			\
 		.ops = &mtk_clk_gate_ops_no_setclr,	\
+		.flags = CLK_IGNORE_UNUSED,		\
 	}
 
 #define GATE_AFE1(_id, _name, _parent, _shift) {	\
@@ -38,6 +39,7 @@ static const struct mtk_gate_regs afe1_cg_regs = {
 		.regs = &afe1_cg_regs,			\
 		.shift = _shift,			\
 		.ops = &mtk_clk_gate_ops_no_setclr,	\
+		.flags = CLK_IGNORE_UNUSED,		\
 	}
 
 static const struct mtk_gate afe_clks[] = {
