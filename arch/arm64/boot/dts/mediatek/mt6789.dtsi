@@ -578,10 +578,13 @@
 					         <&mmsys CLK_MM_SMI_INFRA>,
 					         <&mmsys CLK_MM_SMI_COMMON>,
 					         <&mmsys CLK_MM_SMI_GALS>,
-					         <&mmsys CLK_MM_SMI_IOMMU>;
+					         <&mmsys CLK_MM_SMI_IOMMU>,
+					         <&mmsys CLK_MM_APB_BUS>,
+					         <&mmsys CLK_MM_DISP_26M>;
 					clock-names = "disp", "mdp",
 					              "disp-0", "disp-1", "disp-2",
-					              "disp-3", "disp-4";
+					              "disp-3", "disp-4", "disp-5",
+					              "disp-6";
 					mediatek,infracfg = <&infracfg_ao>;
 					#address-cells = <1>;
 					#size-cells = <0>;
@@ -892,7 +895,6 @@
 			         <&mmsys CLK_MM_SMI_COMMON>,
 			         <&mmsys CLK_MM_SMI_GALS>,
 			         <&mmsys CLK_MM_SMI_IOMMU>;
-			mediatek,smi = <&smi_common_disp>;
 			clock-names = "apb", "smi", "gals0", "gals1";
 			status = "disabled";
 		};
@@ -905,7 +907,6 @@
 			         <&mmsys CLK_MM_SMI_COMMON>,
 			         <&mmsys CLK_MM_SMI_GALS>,
 			         <&mmsys CLK_MM_SMI_IOMMU>;
-			mediatek,smi = <&smi_common_disp>;
 			clock-names = "apb", "smi", "gals0", "gals1";
 			status = "disabled";
 		};
@@ -918,6 +919,7 @@
 			         <&mmsys CLK_MM_SMI_GALS>,
 			         <&mmsys CLK_MM_SMI_IOMMU>;
 			clock-names = "apb", "smi", "gals0", "gals1";
+			mediatek,smi = <&smi_sub_comm_disp0>, <&smi_sub_comm_disp1>;
 			power-domains = <&spm MT6789_POWER_DOMAIN_DISP>;
 			status = "disabled";
 		};
@@ -995,9 +997,8 @@
 			power-domains = <&spm MT6789_POWER_DOMAIN_DISP>;
 			clocks = <&mmsys CLK_MM_SMI_INFRA>,
 			         <&mmsys CLK_MM_SMI_COMMON>,
-			         <&mmsys CLK_MM_SMI_GALS>,
-			         <&mmsys CLK_MM_SMI_IOMMU>;
-			clock-names = "apb", "smi", "gals0", "gals1";
+			         <&mmsys CLK_MM_SMI_GALS>;
+			clock-names = "apb", "smi", "gals";
 			status = "disabled";
 		};
 
@@ -1009,9 +1010,8 @@
 			power-domains = <&spm MT6789_POWER_DOMAIN_DISP>;
 			clocks = <&mmsys CLK_MM_SMI_INFRA>,
 			         <&mmsys CLK_MM_SMI_COMMON>,
-			         <&mmsys CLK_MM_SMI_GALS>,
-			         <&mmsys CLK_MM_SMI_IOMMU>;
-			clock-names = "apb", "smi", "gals0", "gals1";
+			         <&mmsys CLK_MM_SMI_GALS>;
+			clock-names = "apb", "smi", "gals";
 			status = "disabled";
 		};
 
@@ -1342,6 +1342,7 @@
 			interrupts = <GIC_SPI 252 IRQ_TYPE_LEVEL_HIGH &ppi_cluster0>;
 			clocks = <&infracfg_ao CLK_IFRAO_PMIC_AP>,
 			         <&infracfg_ao CLK_IFRAO_PMIC_TMR>;
+			clock-names = "spi", "wrap";
 			assigned-clocks = <&topckgen CLK_TOP_PWRAP_ULPOSC_SEL>;
 			assigned-clock-parents = <&topckgen CLK_TOP_OSC_D10>;
 		};
@@ -1368,9 +1369,17 @@
 			status = "disabled";
 
 			clocks = <&infracfg_ao CLK_IFRAO_UFS>,
+			         <&infracfg_ao CLK_IFRAO_UFS_SAP_BCLK>,
+			         <&infracfg_ao CLK_IFRAO_UNIPRO_TICK>,
+			         <&infracfg_ao CLK_IFRAO_UNIPRO_SYSCLK>,
+			         <&infracfg_ao CLK_IFRAO_UFS_AES>,
+			         <&topckgen CLK_TOP_AES_UFSFDE_SEL>,
 			         <&topckgen CLK_TOP_UFS_SEL>;
-			clock-names = "ufs", "ufs_sel";
-			freq-table-hz = <0 0>, <0 0>;
+			clock-names = "ufs", "ufs_mp", "unipro_tick",
+			              "unipro_sys", "ufs_aes",
+			              "ufsfde_ck", "ufs_sel";
+			freq-table-hz = <0 0>, <0 0>, <0 0>, <0 0>, <0 0>,
+			                <0 0>, <0 0>;
 
 			resets = <&infracfg_ao MT6789_INFRA_RST1_UFSHCI_SWRST>,
 			         <&infracfg_ao MT6789_INFRA_RST2_UNIPRO_SWRST>,
@@ -1782,6 +1791,59 @@
 			clocks = <&topckgen CLK_TOP_SCP_SEL>;
 			clock-names = "scp";
 			mediatek,infracfg = <&infracfg_ao>;
+			status = "disabled";
+		};
+
+		btif: btif@1100c000 {
+			compatible = "mediatek,btif";
+			reg = <0 0x1100c000 0 0x1000>,
+			      <0 0x10217b00 0 0x0080>,
+			      <0 0x10217b80 0 0x0080>;
+			interrupts = <GIC_SPI 190 IRQ_TYPE_LEVEL_HIGH &ppi_cluster0>,
+				     <GIC_SPI 184 IRQ_TYPE_LEVEL_HIGH &ppi_cluster0>,
+				     <GIC_SPI 185 IRQ_TYPE_LEVEL_HIGH &ppi_cluster0>;
+			clocks = <&infracfg_ao CLK_IFRAO_BTIF>,
+				 <&infracfg_ao CLK_IFRAO_AP_DMA>;
+			clock-names = "btifc", "apdmac";
+			status = "disabled";
+		};
+
+		wifi: wifi@18000000 {
+			compatible = "mediatek,wifi";
+			reg = <0 0x18000000 0 0x100000>;
+			interrupts = <GIC_SPI 409 IRQ_TYPE_LEVEL_HIGH &ppi_cluster0>;
+			emi-addr = <0x00>;
+			emi-size = <0x600000>;
+			emi-alignment = <0x1000000>;
+			emi-max-addr = <0xc0000000>;
+			status = "disabled";
+		};
+
+		consys: consys@18002000 {
+			compatible = "mediatek,mt6789-consys";
+			#thermal-sensor-cells = <0>;
+			reg = <0 0x18002000 0 0x1000>,
+			      <0 0x10007000 0 0x0100>,
+			      <0 0x10001000 0 0x1000>,
+			      <0 0x10006000 0 0x1000>,
+			      <0 0x18007000 0 0x1000>,
+			      <0 0x180b1000 0 0x1000>,
+			      <0 0x180a3000 0 0x1000>,
+			      <0 0x180a5000 0 0x0800>,
+			      <0 0x180c1000 0 0x1000>,
+			      <0 0x18004000 0 0x1000>,
+			      <0 0x1024c000 0 0x0040>,
+			      <0 0x10003000 0 0x1000>;
+			interrupts = <GIC_SPI 410 IRQ_TYPE_LEVEL_HIGH &ppi_cluster0>,
+				     <GIC_SPI 111 IRQ_TYPE_LEVEL_HIGH &ppi_cluster0>,
+				     <GIC_SPI 411 IRQ_TYPE_LEVEL_HIGH &ppi_cluster0>;
+			power-domains = <&spm MT6789_POWER_DOMAIN_CONN>;
+			emi-addr = <0x00>;
+			emi-size = <0x500000>;
+			emi-alignment = <0x1000000>;
+			emi-max-addr = <0x80000000>;
+			clocks = <&infracfg_ao CLK_IFRAO_CCIF4_AP>;
+			clock-names = "ccif";
 			status = "disabled";
 		};
 	};

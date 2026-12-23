@@ -87,6 +87,7 @@
 			gpios = <&pio 12 GPIO_ACTIVE_LOW>;
 			linux,code = <KEY_SLEEP>;
 			debounce-interval = <20>;
+			wakeup-source;
 		};
 
 		key-action {
@@ -565,7 +566,6 @@
 				regulator-min-microvolt = <2800000>;
 				regulator-max-microvolt = <2800000>;
 				regulator-enable-ramp-delay = <270>;
-				regulator-always-on;
 			};
 
 			mt6366_vsram_others_reg: vsram-others {
@@ -874,6 +874,14 @@
 	status = "okay";
 };
 
+&smi_sub_comm_disp0 {
+	status = "okay";
+};
+
+&smi_sub_comm_disp1 {
+	status = "okay";
+};
+
 &smi_common_disp {
 	status = "okay";
 };
@@ -989,6 +997,7 @@
 		interrupts = <69 IRQ_TYPE_LEVEL_LOW>;
 		pinctrl-names = "default";
 		pinctrl-0 = <&tcpc_pins_default>;
+		wakeup-source;
 
 		connector {
 			compatible = "usb-c-connector";
@@ -1062,10 +1071,28 @@
 	status = "okay";
 };
 
+&btif {
+	status = "okay";
+};
+
+&consys {
+	pmic = <&pmic>;
+	vcn18-supply = <&mt6366_vcn18_reg>;
+	vcn28-supply = <&mt6366_vcn28_reg>;
+	vcn33_bt-supply = <&mt6366_vcn33_reg>;
+	vcn33_wifi-supply = <&mt6366_vcn33_reg>;
+	status = "okay";
+};
+
+&wifi {
+	status = "okay";
+};
+
 /*
- * PSCI CPU idle states (parameters from stock MT6789 DT). Only core-off and
- * cluster-off states are enabled; deeper MCUSYS/system states require vendor
- * SPM/MCUPM low-power coordination.
+ * Full MT6789 PSCI CPU idle and SPM deep-sleep states (parameters verified
+ * against stock MT6789 DT). cluster-s2idle (0x01011f01) has min-residency
+ * 0xffffffff so cpuidle never picks it during runtime and only s2idle
+ * suspend enters ATF/SPM deep standby.
  */
 &{/cpus} {
 	idle-states {
@@ -1106,17 +1133,62 @@
 			exit-latency-us = <250>;
 			min-residency-us = <1900>;
 		};
+
+		mcusysoff: cluster-mcusys-off {
+			compatible = "arm,idle-state";
+			arm,psci-suspend-param = <0x01010701>;
+			local-timer-stop;
+			entry-latency-us = <450>;
+			exit-latency-us = <600>;
+			min-residency-us = <4000>;
+		};
+
+		system_mem: cluster-system-mem {
+			compatible = "arm,idle-state";
+			arm,psci-suspend-param = <0x01010f01>;
+			local-timer-stop;
+			entry-latency-us = <700>;
+			exit-latency-us = <850>;
+			min-residency-us = <4000>;
+		};
+
+		system_pll: cluster-system-pll {
+			compatible = "arm,idle-state";
+			arm,psci-suspend-param = <0x01010f02>;
+			local-timer-stop;
+			entry-latency-us = <800>;
+			exit-latency-us = <950>;
+			min-residency-us = <4000>;
+		};
+
+		system_bus: cluster-system-bus {
+			compatible = "arm,idle-state";
+			arm,psci-suspend-param = <0x01010f03>;
+			local-timer-stop;
+			entry-latency-us = <1300>;
+			exit-latency-us = <2800>;
+			min-residency-us = <4000>;
+		};
+
+		s2idle: cluster-s2idle {
+			compatible = "arm,idle-state";
+			arm,psci-suspend-param = <0x01011f01>;
+			local-timer-stop;
+			entry-latency-us = <10000>;
+			exit-latency-us = <10000>;
+			min-residency-us = <0xffffffff>;
+		};
 	};
 };
 
-&cpu0 { cpu-idle-states = <&cpuoff_l &clusteroff_l>; };
-&cpu1 { cpu-idle-states = <&cpuoff_l &clusteroff_l>; };
-&cpu2 { cpu-idle-states = <&cpuoff_l &clusteroff_l>; };
-&cpu3 { cpu-idle-states = <&cpuoff_l &clusteroff_l>; };
-&cpu4 { cpu-idle-states = <&cpuoff_l &clusteroff_l>; };
-&cpu5 { cpu-idle-states = <&cpuoff_l &clusteroff_l>; };
-&cpu6 { cpu-idle-states = <&cpuoff_b &clusteroff_b>; };
-&cpu7 { cpu-idle-states = <&cpuoff_b &clusteroff_b>; };
+&cpu0 { cpu-idle-states = <&cpuoff_l &clusteroff_l &mcusysoff &system_mem &system_pll &system_bus &s2idle>; };
+&cpu1 { cpu-idle-states = <&cpuoff_l &clusteroff_l &mcusysoff &system_mem &system_pll &system_bus &s2idle>; };
+&cpu2 { cpu-idle-states = <&cpuoff_l &clusteroff_l &mcusysoff &system_mem &system_pll &system_bus &s2idle>; };
+&cpu3 { cpu-idle-states = <&cpuoff_l &clusteroff_l &mcusysoff &system_mem &system_pll &system_bus &s2idle>; };
+&cpu4 { cpu-idle-states = <&cpuoff_l &clusteroff_l &mcusysoff &system_mem &system_pll &system_bus &s2idle>; };
+&cpu5 { cpu-idle-states = <&cpuoff_l &clusteroff_l &mcusysoff &system_mem &system_pll &system_bus &s2idle>; };
+&cpu6 { cpu-idle-states = <&cpuoff_b &clusteroff_b &mcusysoff &system_mem &system_pll &system_bus &s2idle>; };
+&cpu7 { cpu-idle-states = <&cpuoff_b &clusteroff_b &mcusysoff &system_mem &system_pll &system_bus &s2idle>; };
 
 &pio {
 	disp_pwm_pins_default: disp-pwm-pins {
