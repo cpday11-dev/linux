@@ -279,9 +279,9 @@ static const struct mtk_pwm_data mt6789_pwm_data = {
 	.con0 = 0x18,
 	.con0_sel = 0x0,
 	.con1 = 0x1C,
-	.has_commit = true,
-	.commit = 0xC,
-	.commit_mask = 0x1,
+	.has_commit = false,
+	.bls_debug = 0x80,
+	.bls_debug_mask = 0x3,
 };
 
 static const struct mtk_pwm_data mt8173_pwm_data = {
