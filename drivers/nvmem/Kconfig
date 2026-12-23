@@ -596,4 +596,15 @@ config NVMEM_QORIQ_EFUSE
 	  This driver can also be built as a module. If so, the module
 	  will be called nvmem_qoriq_efuse.
 
+config NVMEM_MT6358_EFUSE
+	tristate "MediaTek MT6358/MT6366 PMIC eFuse Support"
+	depends on MFD_MT6397
+	help
+	  This driver provides read-only access to the OTP eFuse array inside
+	  MediaTek MT6358 and MT6366 PMICs, used by PMIC thermal and ACCDET
+	  calibration consumers.
+
+	  This driver can also be built as a module. If so, the module
+	  will be called nvmem-mt6358-efuse.
+
 endif # NVMEM
