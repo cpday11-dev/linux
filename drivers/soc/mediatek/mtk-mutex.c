@@ -900,7 +900,25 @@ int mtk_mutex_prepare(struct mtk_mutex *mutex)
 {
 	struct mtk_mutex_ctx *mtx = container_of(mutex, struct mtk_mutex_ctx,
 						 mutex[mutex->id]);
-	return clk_prepare_enable(mtx->clk);
+	int ret;
+
+	ret = clk_prepare_enable(mtx->clk);
+	if (ret)
+		return ret;
+
+	/*
+	 * Clear stale bootloader MUTEX_MOD bits (e.g. OVL0_2L/COLOR0/DITHER0)
+	 * before mtk_mutex_add_comp() populates the Linux DDP pipeline; once
+	 * unused display clocks are gated off, lingering bootloader MOD bits
+	 * stall MUTEX0 forever.
+	 */
+	if (mtx->data->need_dsi_mod) {
+		writel_relaxed(0, mtx->regs + DISP_REG_MUTEX_EN(mutex->id));
+		writel_relaxed(0, mtx->regs + DISP_REG_MUTEX_MOD(mtx, 0, mutex->id));
+		writel_relaxed(0, mtx->regs + DISP_REG_MUTEX_MOD(mtx, 32, mutex->id));
+	}
+
+	return 0;
 }
 EXPORT_SYMBOL_GPL(mtk_mutex_prepare);
 

@@ -24,14 +24,18 @@
 #define OVL_FME_CPL_INT					BIT(1)
 #define DISP_REG_OVL_INTSTA			0x0008
 #define DISP_REG_OVL_EN				0x000c
+#define DISP_OVL_BYPASS_SHADOW				BIT(22)
 #define DISP_REG_OVL_RST			0x0014
 #define DISP_REG_OVL_ROI_SIZE			0x0020
 #define DISP_REG_OVL_DATAPATH_CON		0x0024
 #define OVL_LAYER_SMI_ID_EN				BIT(0)
 #define OVL_BGCLR_SEL_IN				BIT(2)
 #define OVL_LAYER_AFBC_EN(n)				BIT(4+n)
+#define OVL_GCLAST_EN					BIT(24)
+#define OVL_OUTPUT_CLAMP				BIT(26)
 #define DISP_REG_OVL_ROI_BGCLR			0x0028
 #define DISP_REG_OVL_SRC_CON			0x002c
+#define DISP_OVL_FORCE_RELAY_MODE			BIT(8)
 #define DISP_REG_OVL_CON(n)			(0x0030 + 0x20 * (n))
 #define DISP_REG_OVL_SRC_SIZE(n)		(0x0038 + 0x20 * (n))
 #define DISP_REG_OVL_OFFSET(n)			(0x003c + 0x20 * (n))
@@ -44,6 +48,9 @@
 #define DISP_REG_OVL_RDMA_FIFO_CTRL(n)		(0x00d0 + 0x20 * (n))
 #define OVL_RDMA_GMC_MT6789			0x03ff03ff
 #define OVL_RDMA_FIFO_CTRL_MT6789		0x01200000
+#define DISP_REG_OVL_RDMA_BURST_CON1		0x01f4
+#define OVL_RDMA_BURST16_EN				BIT(28)
+#define DISP_REG_OVL_GDRDY_PRD			0x0208
 #define DISP_REG_OVL_ADDR_MT2701		0x0040
 #define DISP_REG_OVL_CLRFMT_EXT			0x02d0
 #define OVL_CON_CLRFMT_BIT_DEPTH_MASK(n)		(GENMASK(1, 0) << (4 * (n)))
@@ -149,6 +156,8 @@ struct mtk_disp_ovl_data {
 	bool fmt_rgb565_is_0;
 	bool smi_id_en;
 	bool supports_afbc;
+	bool bypass_shadow;
+	bool force_relay_mode;
 	const u32 blend_modes;
 	const u32 *formats;
 	size_t num_formats;
@@ -264,13 +273,29 @@ void mtk_ovl_clk_disable(struct device *dev)
 void mtk_ovl_start(struct device *dev)
 {
 	struct mtk_disp_ovl *ovl = dev_get_drvdata(dev);
+	unsigned int en = 0x1;
 
 	if (ovl->data->smi_id_en) {
 		unsigned int reg;
 
 		reg = readl(ovl->regs + DISP_REG_OVL_DATAPATH_CON);
 		reg = reg | OVL_LAYER_SMI_ID_EN;
+		if (ovl->data->force_relay_mode)
+			reg |= OVL_GCLAST_EN | OVL_OUTPUT_CLAMP;
 		writel_relaxed(reg, ovl->regs + DISP_REG_OVL_DATAPATH_CON);
+	}
+	if (ovl->data->force_relay_mode) {
+		unsigned int reg;
+
+		reg = readl(ovl->regs + DISP_REG_OVL_SRC_CON);
+		reg |= DISP_OVL_FORCE_RELAY_MODE;
+		writel_relaxed(reg, ovl->regs + DISP_REG_OVL_SRC_CON);
+
+		reg = readl(ovl->regs + DISP_REG_OVL_RDMA_BURST_CON1);
+		reg |= OVL_RDMA_BURST16_EN;
+		writel_relaxed(reg, ovl->regs + DISP_REG_OVL_RDMA_BURST_CON1);
+
+		writel_relaxed(0xffffffff, ovl->regs + DISP_REG_OVL_GDRDY_PRD);
 	}
 	if (ovl->data->mt6789_cold_start) {
 		unsigned int i;
@@ -282,7 +307,9 @@ void mtk_ovl_start(struct device *dev)
 				       ovl->regs + DISP_REG_OVL_RDMA_FIFO_CTRL(i));
 		}
 	}
-	writel_relaxed(0x1, ovl->regs + DISP_REG_OVL_EN);
+	if (ovl->data->bypass_shadow)
+		en |= DISP_OVL_BYPASS_SHADOW;
+	writel_relaxed(en, ovl->regs + DISP_REG_OVL_EN);
 }
 
 void mtk_ovl_stop(struct device *dev)
@@ -329,6 +356,11 @@ void mtk_ovl_config(struct device *dev, unsigned int w,
 		    unsigned int bpc, struct cmdq_pkt *cmdq_pkt)
 {
 	struct mtk_disp_ovl *ovl = dev_get_drvdata(dev);
+
+	if (ovl->data->bypass_shadow)
+		mtk_ddp_write_mask(cmdq_pkt, DISP_OVL_BYPASS_SHADOW,
+				   &ovl->cmdq_reg, ovl->regs,
+				   DISP_REG_OVL_EN, DISP_OVL_BYPASS_SHADOW);
 
 	if (w != 0 && h != 0)
 		mtk_ddp_write_relaxed(cmdq_pkt, h << 16 | w, &ovl->cmdq_reg, ovl->regs,
@@ -700,6 +732,8 @@ static const struct mtk_disp_ovl_data mt6789_ovl_driver_data = {
 	.layer_nr = 4,
 	.fmt_rgb565_is_0 = true,
 	.smi_id_en = true,
+	.bypass_shadow = true,
+	.force_relay_mode = true,
 	.blend_modes = BIT(DRM_MODE_BLEND_PREMULTI) |
 		       BIT(DRM_MODE_BLEND_COVERAGE) |
 		       BIT(DRM_MODE_BLEND_PIXEL_NONE),
