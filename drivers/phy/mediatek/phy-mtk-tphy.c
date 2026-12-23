@@ -115,6 +115,10 @@
 #define P2C_FORCE_AVALID	BIT(10)
 #define P2C_FORCE_SESSEND	BIT(12)
 #define P2C_FORCE_VBUSVALID	BIT(13)
+#define P2C_FORCE_BVALID	BIT(11)
+#define P2C_FORCE_IDPULLUP	BIT(8)
+#define P2C_RG_BVALID		BIT(3)
+#define P2C_RG_IDPULLUP		BIT(0)
 
 #define P2C_RG_VBUSVALID		BIT(5)
 #define P2C_RG_SESSEND			BIT(4)
@@ -888,7 +892,14 @@ static void u2_phy_instance_power_on(struct mtk_tphy *tphy,
 		mtk_phy_set_bits(com + U3P_U2PHYDTM0, P2C_RG_SUSPENDM | P2C_FORCE_SUSPENDM);
 	}
 
-	mtk_phy_set_bits(com + U3P_U2PHYDTM1, P2C_FORCE_AVALID | P2C_FORCE_VBUSVALID | P2C_FORCE_SESSEND);
+	/*
+	 * Mobile SoCs have no VBUS/session sensing on this path: force all
+	 * session signals, as the vendor driver does (device 0x3f2f, host
+	 * 0x3f2d). BVALID is needed for device sessions, IDPULLUP for IDDIG.
+	 */
+	mtk_phy_set_bits(com + U3P_U2PHYDTM1, P2C_RG_BVALID | P2C_RG_IDPULLUP);
+	mtk_phy_set_bits(com + U3P_U2PHYDTM1, P2C_FORCE_AVALID | P2C_FORCE_VBUSVALID |
+			 P2C_FORCE_SESSEND | P2C_FORCE_BVALID | P2C_FORCE_IDPULLUP);
 
 	dev_dbg(tphy->dev, "%s(%d)\n", __func__, index);
 }
@@ -903,7 +914,7 @@ static void u2_phy_instance_power_off(struct mtk_tphy *tphy,
 	/* OTG Disable */
 	mtk_phy_clear_bits(com + U3P_USBPHYACR6, PA6_RG_U2_OTG_VBUSCMP_EN);
 
-	mtk_phy_clear_bits(com + U3P_U2PHYDTM1, P2C_RG_VBUSVALID | P2C_RG_AVALID);
+	mtk_phy_clear_bits(com + U3P_U2PHYDTM1, P2C_RG_VBUSVALID | P2C_RG_AVALID | P2C_RG_BVALID);
 
 	mtk_phy_set_bits(com + U3P_U2PHYDTM1, P2C_RG_SESSEND);
 
@@ -940,11 +951,22 @@ static void u2_phy_instance_set_mode(struct mtk_tphy *tphy,
 	tmp = readl(u2_banks->com + U3P_U2PHYDTM1);
 	switch (mode) {
 	case PHY_MODE_USB_DEVICE:
-		tmp |= P2C_FORCE_IDDIG | P2C_RG_IDDIG;
+		/* vendor 0x3f2f: valid, IDDIG high */
+		tmp &= ~P2C_RG_SESSEND;
+		tmp |= P2C_RG_VBUSVALID | P2C_RG_AVALID | P2C_RG_BVALID |
+		       P2C_RG_IDPULLUP | P2C_FORCE_IDDIG | P2C_RG_IDDIG;
 		break;
 	case PHY_MODE_USB_HOST:
-		tmp |= P2C_FORCE_IDDIG;
-		tmp &= ~P2C_RG_IDDIG;
+		/* vendor 0x3f2d: valid, IDDIG low */
+		tmp &= ~(P2C_RG_SESSEND | P2C_RG_IDDIG);
+		tmp |= P2C_RG_VBUSVALID | P2C_RG_AVALID | P2C_RG_BVALID |
+		       P2C_RG_IDPULLUP | P2C_FORCE_IDDIG;
+		break;
+	case PHY_MODE_INVALID:
+		/* vendor 0x3f11: session end, nothing valid, IDDIG low */
+		tmp &= ~(P2C_RG_VBUSVALID | P2C_RG_AVALID | P2C_RG_BVALID |
+			 P2C_RG_IDDIG);
+		tmp |= P2C_RG_SESSEND | P2C_RG_IDPULLUP | P2C_FORCE_IDDIG;
 		break;
 	case PHY_MODE_USB_OTG:
 		tmp &= ~(P2C_FORCE_IDDIG | P2C_RG_IDDIG);
@@ -952,6 +974,8 @@ static void u2_phy_instance_set_mode(struct mtk_tphy *tphy,
 	default:
 		return;
 	}
+	tmp |= P2C_FORCE_AVALID | P2C_FORCE_VBUSVALID | P2C_FORCE_SESSEND |
+	       P2C_FORCE_BVALID | P2C_FORCE_IDPULLUP;
 	writel(tmp, u2_banks->com + U3P_U2PHYDTM1);
 }
 

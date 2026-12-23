@@ -27,6 +27,12 @@ config TYPEC_RT1711H
 	  Type-C Port Controller Manager to provide USB PD and USB
 	  Type-C functionalities.
 
+config TYPEC_UPM7610
+	tristate "Unisemipower UPM7610 Type-C chip driver"
+	help
+	  Unisemipower UPM7610 USB Type-C / Power Delivery port controller
+	  (TCPCI) driver, used with the Type-C Port Controller Manager.
+
 config TYPEC_MT6360
 	tristate "Mediatek MT6360 Type-C driver"
 	depends on MFD_MT6360

@@ -8,15 +8,18 @@
  */
 
 #include <linux/clk.h>
+#include <linux/delay.h>
 #include <linux/dma-mapping.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/of_platform.h>
 #include <linux/platform_device.h>
+#include <linux/pm_runtime.h>
 #include <linux/usb/role.h>
 #include <linux/usb/usb_phy_generic.h>
 #include "musb_core.h"
 #include "musb_dma.h"
+#include "musb_host.h"
 
 #define USB_L1INTS		0x00a0
 #define USB_L1INTM		0x00a4
@@ -63,55 +66,127 @@ static int mtk_musb_clks_get(struct mtk_glue *glue)
 	return devm_clk_bulk_get(dev, MTK_MUSB_CLKS_NUM, glue->clks);
 }
 
+/*
+ * Leaving the host role: the MediaTek controller does not always raise a
+ * disconnect interrupt when the session is dropped, so tell the host stack
+ * the root port is gone (as the vendor driver does) and reset DEVCTL.
+ * Otherwise the next host session or a device session can not start.
+ */
+static void mtk_musb_host_teardown(struct musb *musb)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&musb->lock, flags);
+	if (musb->port1_status & USB_PORT_STAT_CONNECTION) {
+		if (musb->hcd)
+			usb_hcd_resume_root_hub(musb->hcd);
+		musb_root_disconnect(musb);
+	}
+	spin_unlock_irqrestore(&musb->lock, flags);
+	musb_writeb(musb->mregs, MUSB_DEVCTL, 0);
+}
+
+#define MTK_MUSB_SWRST			0x74	/* vendor register */
+/* how long the PHY reports a session end before a new session (measured: >= tens of ms) */
+#define MTK_MUSB_SESSEND_MS		50
+#define MTK_MUSB_SWRST_SWRST		BIT(1)
+#define MTK_MUSB_SWRST_DISUSBRESET	BIT(0)
+
+/* Controller restart for peripheral mode, as the vendor musb_start() does. */
+static void mtk_musb_restart_peripheral(struct musb *musb)
+{
+	void __iomem *mbase = musb->mregs;
+	u8 power;
+
+	musb_writew(mbase, MTK_MUSB_SWRST, musb_readw(mbase, MTK_MUSB_SWRST) |
+		    MTK_MUSB_SWRST_SWRST | MTK_MUSB_SWRST_DISUSBRESET);
+
+	/*
+	 * Disable and flush interrupts. The MediaTek MUSB interrupt status
+	 * registers are write-1-to-clear: stale host-mode events would
+	 * otherwise survive into the peripheral session.
+	 */
+	musb_writeb(mbase, MUSB_INTRUSBE, 0);
+	musb_writew(mbase, MUSB_INTRTXE, 0);
+	musb_writew(mbase, MUSB_INTRRXE, 0);
+	musb_writew(mbase, MUSB_INTRRX, 0xffff);
+	musb_writew(mbase, MUSB_INTRTX, 0xffff);
+	musb_writeb(mbase, MUSB_INTRUSB, 0xef);
+
+	musb_set_state(musb, OTG_STATE_B_IDLE);
+	MUSB_DEV_MODE(musb);
+	musb->is_active = 0;
+
+	/* ep0 only; the gadget enables the others when configured */
+	musb->intrtxe = 0x1;
+	musb->intrrxe = 0;
+	musb_writew(mbase, MUSB_INTRTXE, musb->intrtxe);
+	musb_writew(mbase, MUSB_INTRRXE, musb->intrrxe);
+	musb_writeb(mbase, MUSB_INTRUSBE, 0xf7);
+	musb_writeb(mbase, MUSB_TESTMODE, 0);
+
+	power = MUSB_POWER_ENSUSPEND | MUSB_POWER_HSENAB;
+	if (musb->softconnect)
+		power |= MUSB_POWER_SOFTCONN;
+	musb_writeb(mbase, MUSB_POWER, power);
+}
+
 static int mtk_otg_switch_set(struct mtk_glue *glue, enum usb_role role)
 {
 	struct musb *musb = glue->musb;
-	u8 devctl = readb(musb->mregs + MUSB_DEVCTL);
-	enum usb_role new_role;
+	u8 devctl;
 
 	if (role == glue->role)
 		return 0;
-
-	switch (role) {
-	case USB_ROLE_HOST:
-		musb->xceiv->otg->state = OTG_STATE_A_WAIT_VRISE;
-		glue->phy_mode = PHY_MODE_USB_HOST;
-		new_role = USB_ROLE_HOST;
-		if (glue->role == USB_ROLE_NONE)
-			phy_power_on(glue->phy);
-
-		devctl |= MUSB_DEVCTL_SESSION;
-		musb_writeb(musb->mregs, MUSB_DEVCTL, devctl);
-		MUSB_HST_MODE(musb);
-		break;
-	case USB_ROLE_DEVICE:
-		musb->xceiv->otg->state = OTG_STATE_B_IDLE;
-		glue->phy_mode = PHY_MODE_USB_DEVICE;
-		new_role = USB_ROLE_DEVICE;
-		devctl &= ~MUSB_DEVCTL_SESSION;
-		musb_writeb(musb->mregs, MUSB_DEVCTL, devctl);
-		if (glue->role == USB_ROLE_NONE)
-			phy_power_on(glue->phy);
-
-		MUSB_DEV_MODE(musb);
-		break;
-	case USB_ROLE_NONE:
-		glue->phy_mode = PHY_MODE_USB_OTG;
-		new_role = USB_ROLE_NONE;
-		devctl &= ~MUSB_DEVCTL_SESSION;
-		musb_writeb(musb->mregs, MUSB_DEVCTL, devctl);
-		if (glue->role != USB_ROLE_NONE)
-			phy_power_off(glue->phy);
-
-		break;
-	default:
+	if (role != USB_ROLE_NONE && role != USB_ROLE_DEVICE &&
+	    role != USB_ROLE_HOST) {
 		dev_err(glue->dev, "Invalid State\n");
 		return -EINVAL;
 	}
 
-	glue->role = new_role;
-	phy_set_mode(glue->phy, glue->phy_mode);
+	/*
+	 * Phone SoCs force the PHY's VBUS/session/ID signals (no sensing).
+	 * The controller only starts a session on a valid edge that follows
+	 * a session end long enough to be registered, so every role change
+	 * goes through the vendor sequence: signals invalid, wait, restart the
+	 * controller for the new role, then the role's signal pattern. The
+	 * PHY stays powered; role changes never use phy_power_on/off (their
+	 * reference count does not track the role).
+	 */
+	pm_runtime_get_sync(musb->controller);
 
+	if (glue->role == USB_ROLE_HOST)
+		mtk_musb_host_teardown(musb);
+
+	devctl = musb_readb(musb->mregs, MUSB_DEVCTL) & ~MUSB_DEVCTL_SESSION;
+	musb_writeb(musb->mregs, MUSB_DEVCTL, devctl);
+	phy_set_mode(glue->phy, PHY_MODE_INVALID);
+
+	switch (role) {
+	case USB_ROLE_HOST:
+		msleep(MTK_MUSB_SESSEND_MS);
+		musb_set_state(musb, OTG_STATE_A_WAIT_VRISE);
+		devctl = musb_readb(musb->mregs, MUSB_DEVCTL) | MUSB_DEVCTL_SESSION;
+		musb_writeb(musb->mregs, MUSB_DEVCTL, devctl);
+		phy_set_mode(glue->phy, PHY_MODE_USB_HOST);
+		MUSB_HST_MODE(musb);
+		glue->phy_mode = PHY_MODE_USB_HOST;
+		break;
+	case USB_ROLE_DEVICE:
+		msleep(MTK_MUSB_SESSEND_MS);
+		mtk_musb_restart_peripheral(musb);
+		phy_set_mode(glue->phy, PHY_MODE_USB_DEVICE);
+		glue->phy_mode = PHY_MODE_USB_DEVICE;
+		break;
+	default:	/* USB_ROLE_NONE: stay invalid */
+		musb_set_state(musb, OTG_STATE_B_IDLE);
+		glue->phy_mode = PHY_MODE_INVALID;
+		break;
+	}
+
+	glue->role = role;
+	pm_runtime_mark_last_busy(musb->controller);
+	pm_runtime_put_autosuspend(musb->controller);
 	return 0;
 }
 

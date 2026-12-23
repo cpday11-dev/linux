@@ -173,7 +173,7 @@ static int il79505a_init_sequence(struct il79505a *ctx)
 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x3b, 0x00);
 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x3c, 0x18);
 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x3d, 0x00);
-	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x3e, 0xae);
+	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x3e, 0xf4);
 	mipi_dsi_generic_write_seq_multi(&dsi_ctx, 0xff, 0x5a, 0xa5, 0x02);
 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x43, 0x00);
 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0x1b, 0x00);
@@ -336,37 +336,73 @@ static int il79505a_unprepare(struct drm_panel *panel)
 	return dsi_ctx.accum_err;
 }
 
-static const struct drm_display_mode il79505a_mode = {
-	.clock = 91530,
-	.hdisplay = 720,
-	.hsync_start = 720 + 10,
-	.hsync_end = 720 + 10 + 10,
-	.htotal = 720 + 10 + 10 + 10,
-	.vdisplay = 1158,
-	.vsync_start = 1158 + 174,
-	.vsync_end = 1158 + 174 + 4,
-	.vtotal = 1158 + 174 + 4 + 20,
-	.width_mm = 85,
-	.height_mm = 138,
-	.type = DRM_MODE_TYPE_DRIVER | DRM_MODE_TYPE_PREFERRED,
+static const struct drm_display_mode il79505a_modes[] = {
+	{
+		/* 120.00 Hz (VFP = 244, from vendor_boot_120hz) */
+		.clock = 128340,
+		.hdisplay = 720,
+		.hsync_start = 720 + 10,
+		.hsync_end = 720 + 10 + 10,
+		.htotal = 720 + 10 + 10 + 10,
+		.vdisplay = 1158,
+		.vsync_start = 1158 + 244,
+		.vsync_end = 1158 + 244 + 4,
+		.vtotal = 1158 + 244 + 4 + 20,
+		.width_mm = 85,
+		.height_mm = 138,
+		.type = DRM_MODE_TYPE_DRIVER,
+	},
+	{
+		/* 90.02 Hz (VFP = 719, preferred default) */
+		.clock = 128340,
+		.hdisplay = 720,
+		.hsync_start = 720 + 10,
+		.hsync_end = 720 + 10 + 10,
+		.htotal = 720 + 10 + 10 + 10,
+		.vdisplay = 1158,
+		.vsync_start = 1158 + 719,
+		.vsync_end = 1158 + 719 + 4,
+		.vtotal = 1158 + 719 + 4 + 20,
+		.width_mm = 85,
+		.height_mm = 138,
+		.type = DRM_MODE_TYPE_DRIVER | DRM_MODE_TYPE_PREFERRED,
+	},
+	{
+		/* 60.00 Hz (VFP = 1670) */
+		.clock = 128340,
+		.hdisplay = 720,
+		.hsync_start = 720 + 10,
+		.hsync_end = 720 + 10 + 10,
+		.htotal = 720 + 10 + 10 + 10,
+		.vdisplay = 1158,
+		.vsync_start = 1158 + 1670,
+		.vsync_end = 1158 + 1670 + 4,
+		.vtotal = 1158 + 1670 + 4 + 20,
+		.width_mm = 85,
+		.height_mm = 138,
+		.type = DRM_MODE_TYPE_DRIVER,
+	},
 };
 
 static int il79505a_get_modes(struct drm_panel *panel,
 			      struct drm_connector *connector)
 {
 	struct drm_display_mode *mode;
+	unsigned int i;
 
-	mode = drm_mode_duplicate(connector->dev, &il79505a_mode);
-	if (!mode)
-		return -ENOMEM;
+	for (i = 0; i < ARRAY_SIZE(il79505a_modes); i++) {
+		mode = drm_mode_duplicate(connector->dev, &il79505a_modes[i]);
+		if (!mode)
+			return -ENOMEM;
 
-	drm_mode_set_name(mode);
-	drm_mode_probed_add(connector, mode);
+		drm_mode_set_name(mode);
+		drm_mode_probed_add(connector, mode);
+	}
 
-	connector->display_info.width_mm = il79505a_mode.width_mm;
-	connector->display_info.height_mm = il79505a_mode.height_mm;
+	connector->display_info.width_mm = il79505a_modes[0].width_mm;
+	connector->display_info.height_mm = il79505a_modes[0].height_mm;
 
-	return 1;
+	return ARRAY_SIZE(il79505a_modes);
 }
 
 static const struct drm_panel_funcs il79505a_panel_funcs = {
