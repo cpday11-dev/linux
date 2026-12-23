@@ -299,6 +299,7 @@ struct mtk_phy_pdata {
 	bool avoid_rx_sen_degradation;
 	bool sw_pll_48m_to_26m;
 	bool sw_efuse_supported;
+	bool force_otg_vbus;
 	u8 slew_ref_clock_mhz;
 	u8 slew_rate_coefficient;
 	enum mtk_phy_version version;
@@ -879,6 +880,25 @@ static void u2_phy_instance_power_on(struct mtk_tphy *tphy,
 	void __iomem *com = u2_banks->com;
 	u32 index = instance->index;
 
+	if (tphy->pdata->force_otg_vbus) {
+		/*
+		 * Wake USB2 PHY out of cold-boot suspend when the bootloader
+		 * did not initialize USB (e.g. battery boot without cable or
+		 * after deep sleep).
+		 */
+		mtk_phy_set_bits(com + U3P_U2PHYDTM0, P2C_FORCE_SUSPENDM);
+		mtk_phy_clear_bits(com + U3P_U2PHYDTM0, P2C_RG_SUSPENDM);
+		mtk_phy_set_bits(com + U3P_U2PHYDTM0, P2C_RG_SUSPENDM);
+		usleep_range(30, 50);
+		mtk_phy_clear_bits(com + U3P_U2PHYDTM0,
+				   P2C_FORCE_SUSPENDM | P2C_RG_SUSPENDM |
+				   P2C_FORCE_UART_EN | P2C_RG_XCVRSEL |
+				   P2C_RG_DATAIN | P2C_DTM0_PART_MASK);
+		mtk_phy_clear_bits(com + U3P_U2PHYDTM1, P2C_RG_UART_EN);
+		mtk_phy_clear_bits(com + U3P_U2PHYACR4, P2C_U2_GPIO_CTR_MSK);
+		mtk_phy_clear_bits(com + U3P_USBPHYACR6, PA6_RG_U2_BC11_SW_EN);
+	}
+
 	/* OTG Enable */
 	mtk_phy_set_bits(com + U3P_USBPHYACR6, PA6_RG_U2_OTG_VBUSCMP_EN);
 
@@ -900,6 +920,8 @@ static void u2_phy_instance_power_on(struct mtk_tphy *tphy,
 	mtk_phy_set_bits(com + U3P_U2PHYDTM1, P2C_RG_BVALID | P2C_RG_IDPULLUP);
 	mtk_phy_set_bits(com + U3P_U2PHYDTM1, P2C_FORCE_AVALID | P2C_FORCE_VBUSVALID |
 			 P2C_FORCE_SESSEND | P2C_FORCE_BVALID | P2C_FORCE_IDPULLUP);
+	if (tphy->pdata->force_otg_vbus)
+		usleep_range(800, 1000);
 
 	dev_dbg(tphy->dev, "%s(%d)\n", __func__, index);
 }
@@ -1569,6 +1591,15 @@ static const struct mtk_phy_pdata tphy_v3_pdata = {
 	.version = MTK_PHY_V3,
 };
 
+static const struct mtk_phy_pdata mt6789_pdata = {
+	.avoid_rx_sen_degradation = false,
+	.sw_efuse_supported = true,
+	.force_otg_vbus = true,
+	.slew_ref_clock_mhz = 26,
+	.slew_rate_coefficient = 28,
+	.version = MTK_PHY_V2,
+};
+
 static const struct mtk_phy_pdata mt8173_pdata = {
 	.avoid_rx_sen_degradation = true,
 	.slew_ref_clock_mhz = 26,
@@ -1585,6 +1616,7 @@ static const struct mtk_phy_pdata mt8195_pdata = {
 static const struct of_device_id mtk_tphy_id_table[] = {
 	{ .compatible = "mediatek,mt2701-u3phy", .data = &tphy_v1_pdata },
 	{ .compatible = "mediatek,mt2712-u3phy", .data = &tphy_v2_pdata },
+	{ .compatible = "mediatek,mt6789-tphy", .data = &mt6789_pdata },
 	{ .compatible = "mediatek,mt8173-u3phy", .data = &mt8173_pdata },
 	{ .compatible = "mediatek,mt8195-tphy", .data = &mt8195_pdata },
 	{ .compatible = "mediatek,generic-tphy-v1", .data = &tphy_v1_pdata },

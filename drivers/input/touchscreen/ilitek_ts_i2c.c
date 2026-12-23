@@ -805,6 +805,7 @@ static int ilitek_resume(struct device *dev)
 		ilitek_reset(ts, ts->reset_time);
 	}
 
+	irq_set_irqchip_state(client->irq, IRQCHIP_STATE_PENDING, false);
 	enable_irq(client->irq);
 
 	return 0;

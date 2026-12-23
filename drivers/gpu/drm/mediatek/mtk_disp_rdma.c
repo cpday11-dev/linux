@@ -29,6 +29,7 @@
 #define DISP_REG_RDMA_GLOBAL_CON		0x0010
 #define RDMA_ENGINE_EN					BIT(0)
 #define RDMA_MODE_MEMORY				BIT(1)
+#define RDMA_RG_PIXEL_10_BIT				BIT(3)
 #define DISP_REG_RDMA_SIZE_CON_0		0x0014
 #define RDMA_MATRIX_ENABLE				BIT(17)
 #define RDMA_MATRIX_INT_MTX_SEL				GENMASK(23, 20)
@@ -45,11 +46,14 @@
 #define MEM_MODE_INPUT_SWAP				BIT(8)
 #define DISP_RDMA_MEM_SRC_PITCH			0x002c
 #define DISP_RDMA_MEM_GMC_SETTING_0		0x0030
+#define DISP_RDMA_MEM_GMC_SETTING_1		0x0034
+#define DISP_RDMA_MEM_GMC_SETTING_2		0x003c
 #define DISP_REG_RDMA_FIFO_CON			0x0040
 #define RDMA_FIFO_UNDERFLOW_EN				BIT(31)
 #define RDMA_FIFO_PSEUDO_SIZE(bytes)			(((bytes) / 16) << 16)
 #define RDMA_OUTPUT_VALID_FIFO_THRESHOLD(bytes)		((bytes) / 16)
 #define RDMA_FIFO_SIZE(rdma)			((rdma)->data->fifo_size)
+#define DISP_RDMA_SRAM_CASCADE			0x00c8
 #define DISP_RDMA_MEM_START_ADDR		0x0f00
 
 #define RDMA_MEM_GMC				0x40402020
@@ -72,6 +76,7 @@ struct mtk_disp_rdma_data {
 	unsigned int fifo_size;
 	const u32 *formats;
 	size_t num_formats;
+	bool mt6789_cold_start;
 };
 
 /*
@@ -211,6 +216,21 @@ void mtk_rdma_config(struct device *dev, unsigned int width,
 	      RDMA_FIFO_PSEUDO_SIZE(rdma_fifo_size) |
 	      RDMA_OUTPUT_VALID_FIFO_THRESHOLD(threshold);
 	mtk_ddp_write(cmdq_pkt, reg, &rdma->cmdq_reg, rdma->regs, DISP_REG_RDMA_FIFO_CON);
+
+	if (rdma->data->mt6789_cold_start) {
+		mtk_ddp_write_mask(cmdq_pkt, RDMA_RG_PIXEL_10_BIT,
+				   &rdma->cmdq_reg, rdma->regs,
+				   DISP_REG_RDMA_GLOBAL_CON,
+				   RDMA_RG_PIXEL_10_BIT);
+		mtk_ddp_write(cmdq_pkt, 0x8797074c, &rdma->cmdq_reg, rdma->regs,
+			      DISP_RDMA_MEM_GMC_SETTING_0);
+		mtk_ddp_write(cmdq_pkt, 0x074c06b7, &rdma->cmdq_reg, rdma->regs,
+			      DISP_RDMA_MEM_GMC_SETTING_1);
+		mtk_ddp_write(cmdq_pkt, 0x00000100, &rdma->cmdq_reg, rdma->regs,
+			      DISP_RDMA_MEM_GMC_SETTING_2);
+		mtk_ddp_write(cmdq_pkt, 0x04200140, &rdma->cmdq_reg, rdma->regs,
+			      DISP_RDMA_SRAM_CASCADE);
+	}
 }
 
 static unsigned int rdma_fmt_convert(struct mtk_disp_rdma *rdma,
@@ -386,6 +406,7 @@ static const struct mtk_disp_rdma_data mt6789_rdma_driver_data = {
 	.fifo_size = 48992,
 	.formats = mt8173_formats,
 	.num_formats = ARRAY_SIZE(mt8173_formats),
+	.mt6789_cold_start = true,
 };
 
 static const struct mtk_disp_rdma_data mt8173_rdma_driver_data = {

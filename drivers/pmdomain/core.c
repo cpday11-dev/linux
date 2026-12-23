@@ -3532,7 +3532,7 @@ static int __genpd_dev_pm_attach(struct device *dev, struct device *base_dev,
 	if (ret)
 		goto err;
 
-	if (power_on) {
+	if (power_on && !(pd->flags & GENPD_FLAG_NO_ATTACH_POWER_ON)) {
 		genpd_lock(pd);
 		ret = genpd_power_on(pd, dev, 0);
 		genpd_unlock(pd);

@@ -48,6 +48,7 @@
 #define DSI_RESET			BIT(0)
 #define DSI_EN				BIT(1)
 #define DPHY_RESET			BIT(2)
+#define DSI_CM_WAIT_FIFO_FULL_EN	BIT(27)
 
 #define DSI_MODE_CTRL		0x14
 #define MODE				(3)
@@ -295,9 +296,18 @@ static void mtk_dsi_phy_timconfig(struct mtk_dsi *dsi)
 	writel(timcon3, dsi->regs + DSI_PHY_TIMECON3);
 }
 
+#define DSI_DEBUG_SEL		0x170
+#define MM_RST_SEL			BIT(9)
+
 static void mtk_dsi_enable(struct mtk_dsi *dsi)
 {
 	mtk_dsi_mask(dsi, DSI_CON_CTRL, DSI_EN, DSI_EN);
+	if (dsi->driver_data->reg_shadow_dbg_off == 0x190 &&
+	    dsi->driver_data->has_size_ctl) {
+		mtk_dsi_mask(dsi, DSI_CON_CTRL, DSI_CM_WAIT_FIFO_FULL_EN,
+			     DSI_CM_WAIT_FIFO_FULL_EN);
+		mtk_dsi_mask(dsi, DSI_DEBUG_SEL, MM_RST_SEL, MM_RST_SEL);
+	}
 }
 
 static void mtk_dsi_disable(struct mtk_dsi *dsi)
@@ -617,12 +627,12 @@ static void mtk_dsi_set_interrupt_enable(struct mtk_dsi *dsi)
 
 static void mtk_dsi_irq_data_set(struct mtk_dsi *dsi, u32 irq_bit)
 {
-	dsi->irq_data |= irq_bit;
+	WRITE_ONCE(dsi->irq_data, dsi->irq_data | irq_bit);
 }
 
 static void mtk_dsi_irq_data_clear(struct mtk_dsi *dsi, u32 irq_bit)
 {
-	dsi->irq_data &= ~irq_bit;
+	WRITE_ONCE(dsi->irq_data, dsi->irq_data & ~irq_bit);
 }
 
 static s32 mtk_dsi_wait_for_irq_done(struct mtk_dsi *dsi, u32 irq_flag,

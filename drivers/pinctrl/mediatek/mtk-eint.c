@@ -305,6 +305,25 @@ static void mtk_eint_irq_release_resources(struct irq_data *d)
 	gpiochip_unlock_as_irq(gpio_c, gpio_n);
 }
 
+static int mtk_eint_irq_set_irqchip_state(struct irq_data *d,
+					  enum irqchip_irq_state which,
+					  bool state)
+{
+	struct mtk_eint *eint = irq_data_get_irq_chip_data(d);
+	unsigned int mask = BIT(eint->pins[d->hwirq].index & 0x1f);
+
+	if (which != IRQCHIP_STATE_PENDING)
+		return -EINVAL;
+
+	if (state)
+		writel(mask, mtk_eint_get_offset(eint, d->hwirq,
+						 eint->regs->soft_set));
+	else
+		mtk_eint_ack(d);
+
+	return 0;
+}
+
 static struct irq_chip mtk_eint_irq_chip = {
 	.name = "mt-eint",
 	.irq_disable = mtk_eint_mask,
@@ -313,6 +332,7 @@ static struct irq_chip mtk_eint_irq_chip = {
 	.irq_ack = mtk_eint_ack,
 	.irq_set_type = mtk_eint_set_type,
 	.irq_set_wake = mtk_eint_irq_set_wake,
+	.irq_set_irqchip_state = mtk_eint_irq_set_irqchip_state,
 	.irq_request_resources = mtk_eint_irq_request_resources,
 	.irq_release_resources = mtk_eint_irq_release_resources,
 };

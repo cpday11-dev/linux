@@ -41,6 +41,9 @@
 #define OVL_CONST_BLEND					BIT(28)
 #define DISP_REG_OVL_RDMA_CTRL(n)		(0x00c0 + 0x20 * (n))
 #define DISP_REG_OVL_RDMA_GMC(n)		(0x00c8 + 0x20 * (n))
+#define DISP_REG_OVL_RDMA_FIFO_CTRL(n)		(0x00d0 + 0x20 * (n))
+#define OVL_RDMA_GMC_MT6789			0x03ff03ff
+#define OVL_RDMA_FIFO_CTRL_MT6789		0x01200000
 #define DISP_REG_OVL_ADDR_MT2701		0x0040
 #define DISP_REG_OVL_CLRFMT_EXT			0x02d0
 #define OVL_CON_CLRFMT_BIT_DEPTH_MASK(n)		(GENMASK(1, 0) << (4 * (n)))
@@ -150,6 +153,7 @@ struct mtk_disp_ovl_data {
 	const u32 *formats;
 	size_t num_formats;
 	bool supports_clrfmt_ext;
+	bool mt6789_cold_start;
 };
 
 /*
@@ -267,6 +271,16 @@ void mtk_ovl_start(struct device *dev)
 		reg = readl(ovl->regs + DISP_REG_OVL_DATAPATH_CON);
 		reg = reg | OVL_LAYER_SMI_ID_EN;
 		writel_relaxed(reg, ovl->regs + DISP_REG_OVL_DATAPATH_CON);
+	}
+	if (ovl->data->mt6789_cold_start) {
+		unsigned int i;
+
+		for (i = 0; i < ovl->data->layer_nr; i++) {
+			writel_relaxed(OVL_RDMA_GMC_MT6789,
+				       ovl->regs + DISP_REG_OVL_RDMA_GMC(i));
+			writel_relaxed(OVL_RDMA_FIFO_CTRL_MT6789,
+				       ovl->regs + DISP_REG_OVL_RDMA_FIFO_CTRL(i));
+		}
 	}
 	writel_relaxed(0x1, ovl->regs + DISP_REG_OVL_EN);
 }
@@ -691,6 +705,7 @@ static const struct mtk_disp_ovl_data mt6789_ovl_driver_data = {
 		       BIT(DRM_MODE_BLEND_PIXEL_NONE),
 	.formats = mt8173_formats,
 	.num_formats = ARRAY_SIZE(mt8173_formats),
+	.mt6789_cold_start = true,
 };
 
 static const struct mtk_disp_ovl_data mt8173_ovl_driver_data = {

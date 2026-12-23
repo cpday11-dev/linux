@@ -129,6 +129,13 @@ struct dev_pm_domain_list {
  *				powered on during boot, genpd will prevent it
  *				from being powered off until the ->sync_state
  *				callback is invoked for it.
+ *
+ * GENPD_FLAG_NO_ATTACH_POWER_ON:
+ *				Do not automatically power on this PM domain
+ *				during genpd_dev_pm_attach(). Intended for
+ *				domains whose consumer must sequence external
+ *				regulators, clocks, or EMI remaps before
+ *				requesting power-on via runtime PM.
  */
 #define GENPD_FLAG_PM_CLK	 (1U << 0)
 #define GENPD_FLAG_IRQ_SAFE	 (1U << 1)
@@ -142,6 +149,7 @@ struct dev_pm_domain_list {
 #define GENPD_FLAG_NO_SYNC_STATE (1U << 9)
 #define GENPD_FLAG_NO_STAY_ON	 (1U << 10)
 #define GENPD_FLAG_POWER_UNKNOWN (1U << 11)
+#define GENPD_FLAG_NO_ATTACH_POWER_ON (1U << 12)
 
 enum gpd_status {
 	GENPD_STATE_ON = 0,	/* PM domain is on */
