@@ -106,6 +106,7 @@
 		compatible = "simple-battery";
 		device-chemistry = "lithium-ion";
 		charge-full-design-microamp-hours = <2946000>;
+		energy-full-design-microwatt-hours = <11401000>;
 		constant-charge-current-max-microamp = <2000000>;
 		constant-charge-voltage-max-microvolt = <4384000>;
 		precharge-current-microamp = <180000>;

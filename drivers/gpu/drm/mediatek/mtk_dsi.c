@@ -225,6 +225,7 @@ struct mtk_dsi {
 	int refcount;
 	bool enabled;
 	bool lanes_ready;
+	bool boot_reset_done;
 	u32 irq_data;
 	wait_queue_head_t irq_wait_queue;
 	const struct mtk_dsi_driver_data *driver_data;
@@ -734,25 +735,35 @@ static int mtk_dsi_poweron(struct mtk_dsi *dsi)
 	}
 
 	/*
-	 * If bootloader (LK) left DSI active in video mode, perform the same
-	 * clean DSI/PHY poweroff->poweron cycle as mtk_dsi_poweroff() so
-	 * first-boot DCS/generic panel init commands succeed without timeouts.
+	 * On cold boot after MediaTek LK splash, always run one clean
+	 * DSI/PHY poweroff->poweron teardown so first-boot panel init
+	 * commands succeed without DSI IRQ timeouts.
 	 */
-	if (readl(dsi->regs + DSI_CON_CTRL) & DSI_EN) {
+	if (!dsi->boot_reset_done) {
+		u32 con = readl(dsi->regs + DSI_CON_CTRL);
+		u32 mode = readl(dsi->regs + DSI_MODE_CTRL);
+		u32 intsta = readl(dsi->regs + DSI_INTSTA);
+
+		dsi->boot_reset_done = true;
+		dev_info(dev, "first poweron reset (con=0x%x mode=0x%x intsta=0x%x)\n",
+			 con, mode, intsta);
+
 		writel(0, dsi->regs + DSI_INTEN);
 		mtk_dsi_stop(dsi);
 		mtk_dsi_set_cmd_mode(dsi);
 		usleep_range(20000, 25000);
 		mtk_dsi_reset_engine(dsi);
+		mtk_dsi_reset_dphy(dsi);
 		mtk_dsi_lane0_ulp_mode_enter(dsi);
 		mtk_dsi_clk_ulp_mode_enter(dsi);
 		writel(0, dsi->regs + DSI_TXRX_CTRL);
+		mtk_dsi_mask(dsi, DSI_RACK, RACK, RACK);
 		writel(0, dsi->regs + DSI_INTSTA);
 		mtk_dsi_disable(dsi);
 		clk_disable_unprepare(dsi->digital_clk);
 		clk_disable_unprepare(dsi->engine_clk);
 		phy_power_off(dsi->phy);
-		usleep_range(2000, 3000);
+		usleep_range(5000, 8000);
 
 		phy_power_on(dsi->phy);
 		ret = clk_prepare_enable(dsi->engine_clk);
@@ -761,6 +772,7 @@ static int mtk_dsi_poweron(struct mtk_dsi *dsi)
 		ret = clk_prepare_enable(dsi->digital_clk);
 		if (ret < 0)
 			goto err_disable_engine_clk;
+		dsi->lanes_ready = false;
 	}
 
 	mtk_dsi_enable(dsi);
