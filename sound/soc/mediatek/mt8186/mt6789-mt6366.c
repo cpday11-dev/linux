@@ -63,6 +63,32 @@ SND_SOC_DAILINK_DEFS(i2s3,
 		     DAILINK_COMP_ARRAY(COMP_DUMMY()),
 		     DAILINK_COMP_ARRAY(COMP_EMPTY()));
 
+static int mt6789_i2s_hw_params_fixup(struct snd_soc_pcm_runtime *rtd,
+				      struct snd_pcm_hw_params *params)
+{
+	struct snd_mask *fmt = hw_param_mask(params, SNDRV_PCM_HW_PARAM_FORMAT);
+
+	snd_mask_none(fmt);
+	snd_mask_set_format(fmt, SNDRV_PCM_FORMAT_S32_LE);
+
+	return 0;
+}
+
+static int mt6789_i2s_hw_params(struct snd_pcm_substream *substream,
+				struct snd_pcm_hw_params *params)
+{
+	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
+	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
+	unsigned int rate = params_rate(params);
+
+	return snd_soc_dai_set_sysclk(cpu_dai, 0, rate * 128,
+				      SND_SOC_CLOCK_OUT);
+}
+
+static const struct snd_soc_ops mt6789_i2s_ops = {
+	.hw_params = mt6789_i2s_hw_params,
+};
+
 static struct snd_soc_dai_link mt6789_mt6366_dai_links[] = {
 	/* Front End DAI links */
 	{
@@ -143,8 +169,10 @@ static struct snd_soc_dai_link mt6789_mt6366_dai_links[] = {
 		.no_pcm = 1,
 		.capture_only = 1,
 		.ignore_suspend = 1,
-		.dai_fmt = SND_SOC_DAIFMT_I2S | SND_SOC_DAIFMT_IB_IF |
+		.dai_fmt = SND_SOC_DAIFMT_I2S | SND_SOC_DAIFMT_NB_NF |
 			   SND_SOC_DAIFMT_CBC_CFC,
+		.be_hw_params_fixup = mt6789_i2s_hw_params_fixup,
+		.ops = &mt6789_i2s_ops,
 		SND_SOC_DAILINK_REG(i2s0),
 	},
 	{
@@ -152,8 +180,10 @@ static struct snd_soc_dai_link mt6789_mt6366_dai_links[] = {
 		.no_pcm = 1,
 		.playback_only = 1,
 		.ignore_suspend = 1,
-		.dai_fmt = SND_SOC_DAIFMT_I2S | SND_SOC_DAIFMT_IB_IF |
+		.dai_fmt = SND_SOC_DAIFMT_I2S | SND_SOC_DAIFMT_NB_NF |
 			   SND_SOC_DAIFMT_CBC_CFC,
+		.be_hw_params_fixup = mt6789_i2s_hw_params_fixup,
+		.ops = &mt6789_i2s_ops,
 		SND_SOC_DAILINK_REG(i2s3),
 	},
 };
@@ -161,6 +191,7 @@ static struct snd_soc_dai_link mt6789_mt6366_dai_links[] = {
 static const struct snd_soc_dapm_widget mt6789_mt6366_widgets[] = {
 	SND_SOC_DAPM_HP("Headphone", NULL),
 	SND_SOC_DAPM_SPK("Earpiece", NULL),
+	SND_SOC_DAPM_SPK("Speaker", NULL),
 	SND_SOC_DAPM_MIC("Main Mic", NULL),
 	SND_SOC_DAPM_MIC("Sub Mic", NULL),
 };

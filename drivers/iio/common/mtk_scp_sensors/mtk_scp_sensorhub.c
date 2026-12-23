@@ -109,6 +109,8 @@
 enum scp_sens_ctrl_cmd {
 	SENS_COMM_CTRL_DISABLE_CMD	= 0,
 	SENS_COMM_CTRL_ENABLE_CMD	= 1,
+	SENS_COMM_CTRL_ENABLE_RAW_CMD	= 6,
+	SENS_COMM_CTRL_DISABLE_RAW_CMD	= 7,
 	SENS_COMM_CTRL_MASK_NOTIFY_CMD	= 8,
 	SENS_COMM_CTRL_UNMASK_NOTIFY_CMD = 9,
 	SENS_COMM_CTRL_SHARE_MEMORY_CMD	= 11,
@@ -671,11 +673,24 @@ static int scp_sensor_set_enable(struct mtk_scp_sensor *s, bool enable)
 		ret = scp_send_ctrl(s->hub, s->sensor_type,
 				    SENS_COMM_CTRL_ENABLE_CMD,
 				    &batch, sizeof(batch));
-		if (!ret)
+		if (!ret) {
 			s->enabled = true;
+			/*
+			 * Interrupt-driven proximity sensors (e.g. stk6a7x) do
+			 * not emit an initial FAR event unless raw sampling is
+			 * also enabled (which starts the 20 ms PS poll timer).
+			 */
+			if (s->sensor_type == SCP_SENSOR_PROXIMITY)
+				scp_send_ctrl(s->hub, s->sensor_type,
+					      SENS_COMM_CTRL_ENABLE_RAW_CMD,
+					      NULL, 0);
+		}
 		return ret;
 	}
 
+	if (s->sensor_type == SCP_SENSOR_PROXIMITY)
+		scp_send_ctrl(s->hub, s->sensor_type,
+			      SENS_COMM_CTRL_DISABLE_RAW_CMD, NULL, 0);
 	ret = scp_send_ctrl(s->hub, s->sensor_type,
 			    SENS_COMM_CTRL_DISABLE_CMD, NULL, 0);
 	s->enabled = false;
