@@ -22,6 +22,7 @@ struct il79505a {
 	struct regulator *avdd;
 	struct regulator *avee;
 	struct gpio_desc *reset_gpio;
+	bool boot_power_cycled;
 };
 
 static DEFINE_MUTEX(il79505a_bias_lock);
@@ -257,6 +258,26 @@ static int il79505a_prepare(struct drm_panel *panel)
 {
 	struct il79505a *ctx = to_il79505a(panel);
 	int ret;
+
+	/*
+	 * MediaTek LK leaves AVDD/AVEE powered on and the IL79505A TDDI
+	 * running in active video mode. Pulsing RESX alone while AVDD/AVEE
+	 * remain high leaves the glass blank even when all DSI init commands
+	 * succeed. Perform one clean cold power-off before the first prepare
+	 * so the panel sees a proper AVDD/AVEE power-up while RESX is low.
+	 */
+	if (!ctx->boot_power_cycled) {
+		ctx->boot_power_cycled = true;
+		dev_info(panel->dev, "cold-boot panel power cycle (RESX low + AVEE/AVDD off)\n");
+		gpiod_set_value_cansleep(ctx->reset_gpio, 1);
+		msleep(5);
+		if (regulator_enable(ctx->avee) == 0)
+			regulator_disable(ctx->avee);
+		msleep(5);
+		if (regulator_enable(ctx->avdd) == 0)
+			regulator_disable(ctx->avdd);
+		msleep(150);
+	}
 
 	ret = regulator_enable(ctx->avdd);
 	if (ret < 0) {
