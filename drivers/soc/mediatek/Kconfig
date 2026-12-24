@@ -103,4 +103,24 @@ config MTK_CCCI_SOC
 	  To compile this driver as a module, choose M here: the module will
 	  be called mtk-ccci-soc.
 
+config MTK_CONNSYS
+	tristate "MediaTek MT6789 CONNSYS core (BTIF, EMI, STP, WMT)"
+	depends on (ARM64 && OF) || COMPILE_TEST
+	depends on COMMON_CLK && REGULATOR
+	depends on MTK_CCCI_SOC || MTK_CCCI_SOC=n
+	select AUXILIARY_BUS
+	select CRC16
+	select FW_LOADER
+	select REGMAP
+	help
+	  Enables the in-tree MediaTek MT6789 (Helio G99 / SOC2_2 + MT6631/MT6635)
+	  CONNSYS core driver, including BTIF + APDMA VFF transport, PMIC/EMI
+	  power sequencing, direct EMI ROM patch loading, STP/WMT protocols,
+	  autonomous deep-idle PSM, thermal sensor readback, and auxiliary bus
+	  registration for the BlueZ Bluetooth driver (CONFIG_BT_MTKSTP) and
+	  mac80211 Wi-Fi driver (CONFIG_MTK_CONNSYS_WIFI).
+
+	  To compile this driver as a module, choose M here: the module will
+	  be called mtk-connsys.
+
 endmenu
