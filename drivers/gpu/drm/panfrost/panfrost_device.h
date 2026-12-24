@@ -6,10 +6,12 @@
 #define __PANFROST_DEVICE_H__
 
 #include <linux/atomic.h>
+#include <linux/interval_tree.h>
 #include <linux/io-pgtable.h>
 #include <linux/pm.h>
 #include <linux/regulator/consumer.h>
 #include <linux/spinlock.h>
+#include <linux/workqueue.h>
 #include <drm/drm_auth.h>
 #include <drm/drm_device.h>
 #include <drm/drm_mm.h>
@@ -200,6 +202,18 @@ struct panfrost_mmu {
 		u64 memattr;
 		u64 transcfg;
 	} cfg;
+
+	/* Explicit VM_BIND mode (Panfrost 1.8+) */
+	bool vm_bind_mode;
+	u64 user_va_limit;
+	struct mutex vm_lock;
+	struct rb_root_cached vma_tree;
+	struct workqueue_struct *bind_wq;
+	u64 bind_fence_context;
+	atomic64_t bind_fence_seqno;
+	spinlock_t bind_fence_lock;
+	struct page *sparse_zero_page;
+	dma_addr_t sparse_zero_dma;
 };
 
 struct panfrost_engine_usage {

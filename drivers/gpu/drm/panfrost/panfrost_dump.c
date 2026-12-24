@@ -200,6 +200,9 @@ void panfrost_core_dump(struct panfrost_job *job)
 		struct sg_page_iter page_iter;
 		void *vaddr;
 
+		if (!job->mappings)
+			break;
+
 		bo = to_panfrost_bo(job->bos[i]);
 		mapping = job->mappings[i];
 

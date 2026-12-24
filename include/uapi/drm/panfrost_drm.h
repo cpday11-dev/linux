@@ -26,6 +26,8 @@ extern "C" {
 #define DRM_PANFROST_JM_CTX_DESTROY		0x0b
 #define DRM_PANFROST_SYNC_BO			0x0c
 #define DRM_PANFROST_QUERY_BO_INFO		0x0d
+#define DRM_PANFROST_VM_CREATE			0x0e
+#define DRM_PANFROST_VM_BIND			0x0f
 
 #define DRM_IOCTL_PANFROST_SUBMIT		DRM_IOW(DRM_COMMAND_BASE + DRM_PANFROST_SUBMIT, struct drm_panfrost_submit)
 #define DRM_IOCTL_PANFROST_WAIT_BO		DRM_IOW(DRM_COMMAND_BASE + DRM_PANFROST_WAIT_BO, struct drm_panfrost_wait_bo)
@@ -39,6 +41,8 @@ extern "C" {
 #define DRM_IOCTL_PANFROST_JM_CTX_DESTROY	DRM_IOWR(DRM_COMMAND_BASE + DRM_PANFROST_JM_CTX_DESTROY, struct drm_panfrost_jm_ctx_destroy)
 #define DRM_IOCTL_PANFROST_SYNC_BO		DRM_IOWR(DRM_COMMAND_BASE + DRM_PANFROST_SYNC_BO, struct drm_panfrost_sync_bo)
 #define DRM_IOCTL_PANFROST_QUERY_BO_INFO	DRM_IOWR(DRM_COMMAND_BASE + DRM_PANFROST_QUERY_BO_INFO, struct drm_panfrost_query_bo_info)
+#define DRM_IOCTL_PANFROST_VM_CREATE		DRM_IOWR(DRM_COMMAND_BASE + DRM_PANFROST_VM_CREATE, struct drm_panfrost_vm_create)
+#define DRM_IOCTL_PANFROST_VM_BIND		DRM_IOWR(DRM_COMMAND_BASE + DRM_PANFROST_VM_BIND, struct drm_panfrost_vm_bind)
 
 /*
  * Unstable ioctl(s): only exposed when the unsafe unstable_ioctls module
@@ -494,6 +498,74 @@ struct drm_panfrost_jm_ctx_destroy {
 	 * @pad: Padding field, must be zero.
 	 */
 	__u32 pad;
+};
+
+/* Explicit VM_BIND UAPI (Panfrost 1.8+) */
+struct drm_panfrost_vm_create {
+	/** @flags: Must be zero. */
+	__u32 flags;
+	/** @pad: Must be zero. */
+	__u32 pad;
+	/**
+	 * @user_va_range: Maximum user VA limit (0 = use full HW VA range).
+	 * On return, filled with the effective user VA limit.
+	 */
+	__u64 user_va_range;
+};
+
+#define DRM_PANFROST_SYNC_OP_HANDLE_TYPE_MASK		0xff
+#define DRM_PANFROST_SYNC_OP_HANDLE_TYPE_SYNCOBJ	0
+#define DRM_PANFROST_SYNC_OP_HANDLE_TYPE_TIMELINE_SYNCOBJ 1
+#define DRM_PANFROST_SYNC_OP_WAIT			0
+#define DRM_PANFROST_SYNC_OP_SIGNAL			(1u << 31)
+
+struct drm_panfrost_sync_op {
+	/** @flags: Combination of DRM_PANFROST_SYNC_OP_* flags. */
+	__u32 flags;
+	/** @handle: DRM syncobj handle. */
+	__u32 handle;
+	/** @timeline_value: Timeline point (0 for binary syncobj). */
+	__u64 timeline_value;
+};
+
+#define DRM_PANFROST_VM_BIND_OP_TYPE_MASK		0xf
+#define DRM_PANFROST_VM_BIND_OP_TYPE_MAP		0
+#define DRM_PANFROST_VM_BIND_OP_TYPE_UNMAP		1
+#define DRM_PANFROST_VM_BIND_OP_TYPE_MAP_SPARSE		2
+#define DRM_PANFROST_VM_BIND_OP_TYPE_SYNC_ONLY		3
+
+#define DRM_PANFROST_VM_BIND_OP_MAP_READONLY		(1u << 8)
+#define DRM_PANFROST_VM_BIND_OP_MAP_NOEXEC		(1u << 9)
+#define DRM_PANFROST_VM_BIND_OP_MAP_UNCACHED		(1u << 10)
+
+struct drm_panfrost_vm_bind_op {
+	/** @flags: Operation type and DRM_PANFROST_VM_BIND_OP_MAP_* flags. */
+	__u32 flags;
+	/** @bo_handle: GEM BO handle (for OP_TYPE_MAP only, 0 otherwise). */
+	__u32 bo_handle;
+	/** @bo_offset: Page-aligned byte offset within the BO. */
+	__u64 bo_offset;
+	/** @va: Page-aligned GPU virtual address. */
+	__u64 va;
+	/** @size: Page-aligned size in bytes. */
+	__u64 size;
+	/** @syncs: User pointer to array of struct drm_panfrost_sync_op. */
+	__u64 syncs;
+	/** @sync_count: Number of sync ops. */
+	__u32 sync_count;
+	/** @pad: Must be zero. */
+	__u32 pad;
+};
+
+#define DRM_PANFROST_VM_BIND_ASYNC			(1u << 0)
+
+struct drm_panfrost_vm_bind {
+	/** @flags: Combination of DRM_PANFROST_VM_BIND_* flags. */
+	__u32 flags;
+	/** @op_count: Number of operations in @ops. */
+	__u32 op_count;
+	/** @ops: User pointer to array of struct drm_panfrost_vm_bind_op. */
+	__u64 ops;
 };
 
 #if defined(__cplusplus)

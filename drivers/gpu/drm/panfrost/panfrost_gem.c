@@ -187,6 +187,9 @@ int panfrost_gem_open(struct drm_gem_object *obj, struct drm_file *file_priv)
 	struct panfrost_file_priv *priv = file_priv->driver_priv;
 	struct panfrost_gem_mapping *mapping;
 
+	if (priv->mmu->vm_bind_mode)
+		return 0;
+
 	mapping = kzalloc_obj(*mapping);
 	if (!mapping)
 		return -ENOMEM;
@@ -237,6 +240,9 @@ void panfrost_gem_close(struct drm_gem_object *obj, struct drm_file *file_priv)
 	struct panfrost_file_priv *priv = file_priv->driver_priv;
 	struct panfrost_gem_object *bo = to_panfrost_bo(obj);
 	struct panfrost_gem_mapping *mapping = NULL, *iter;
+
+	if (priv->mmu->vm_bind_mode)
+		return;
 
 	mutex_lock(&bo->mappings.lock);
 	list_for_each_entry(iter, &bo->mappings.list, node) {

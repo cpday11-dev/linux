@@ -368,6 +368,11 @@ static void panfrost_job_cleanup(struct kref *ref)
 			panfrost_gem_mapping_put(job->mappings[i]);
 		}
 		kvfree(job->mappings);
+	} else if (job->bos && job->mmu && job->mmu->vm_bind_mode) {
+		for (i = 0; i < job->bo_count; i++) {
+			if (job->bos[i])
+				atomic_dec(&to_panfrost_bo(job->bos[i])->gpu_usecount);
+		}
 	}
 
 	if (job->bos) {

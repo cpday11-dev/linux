@@ -8,9 +8,16 @@ struct panfrost_device;
 struct panfrost_gem_mapping;
 struct panfrost_file_priv;
 struct panfrost_mmu;
+struct drm_file;
+struct drm_panfrost_vm_bind;
 
 int panfrost_mmu_map(struct panfrost_gem_mapping *mapping);
 void panfrost_mmu_unmap(struct panfrost_gem_mapping *mapping);
+
+int panfrost_mmu_enable_vm_bind(struct panfrost_mmu *mmu, u64 *user_va_range);
+int panfrost_mmu_vm_bind(struct drm_file *file, struct panfrost_mmu *mmu,
+			 struct drm_panfrost_vm_bind *args);
+void panfrost_mmu_vm_flush_work(struct panfrost_mmu *mmu);
 
 int panfrost_mmu_init(struct panfrost_device *pfdev);
 void panfrost_mmu_fini(struct panfrost_device *pfdev);

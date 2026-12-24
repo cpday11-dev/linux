@@ -158,16 +158,20 @@ static int panfrost_ioctl_create_bo(struct drm_device *dev, void *data,
 	if (ret)
 		goto out;
 
-	mapping = panfrost_gem_mapping_get(bo, priv);
-	if (mapping) {
-		args->offset = mapping->mmnode.start << PAGE_SHIFT;
-		panfrost_gem_mapping_put(mapping);
+	if (priv->mmu->vm_bind_mode) {
+		args->offset = 0;
 	} else {
-		/* This can only happen if the handle from
-		 * drm_gem_handle_create() has already been guessed and freed
-		 * by user space
-		 */
-		ret = -EINVAL;
+		mapping = panfrost_gem_mapping_get(bo, priv);
+		if (mapping) {
+			args->offset = mapping->mmnode.start << PAGE_SHIFT;
+			panfrost_gem_mapping_put(mapping);
+		} else {
+			/* This can only happen if the handle from
+			 * drm_gem_handle_create() has already been guessed and freed
+			 * by user space
+			 */
+			ret = -EINVAL;
+		}
 	}
 
 out:
@@ -209,6 +213,14 @@ panfrost_lookup_bos(struct drm_device *dev,
 				     job->bo_count, &job->bos);
 	if (ret)
 		return ret;
+
+	if (priv->mmu->vm_bind_mode) {
+		for (i = 0; i < job->bo_count; i++) {
+			bo = to_panfrost_bo(job->bos[i]);
+			atomic_inc(&bo->gpu_usecount);
+		}
+		return 0;
+	}
 
 	job->mappings = kvmalloc_objs(struct panfrost_gem_mapping *,
 				      job->bo_count, GFP_KERNEL | __GFP_ZERO);
@@ -450,6 +462,12 @@ static int panfrost_ioctl_get_bo_offset(struct drm_device *dev, void *data,
 	}
 	bo = to_panfrost_bo(gem_obj);
 
+	if (priv->mmu->vm_bind_mode) {
+		drm_gem_object_put(gem_obj);
+		args->offset = 0;
+		return 0;
+	}
+
 	mapping = panfrost_gem_mapping_get(bo, priv);
 	drm_gem_object_put(gem_obj);
 
@@ -487,6 +505,11 @@ static int panfrost_ioctl_madvise(struct drm_device *dev, void *data,
 	mutex_lock(&bo->mappings.lock);
 	if (args->madv == PANFROST_MADV_DONTNEED) {
 		struct panfrost_gem_mapping *first;
+
+		if (priv->mmu->vm_bind_mode || list_empty(&bo->mappings.list)) {
+			ret = -EINVAL;
+			goto out_unlock_mappings;
+		}
 
 		first = list_first_entry(&bo->mappings.list,
 					 struct panfrost_gem_mapping,
@@ -672,6 +695,27 @@ static int panfrost_ioctl_query_bo_info(struct drm_device *dev, void *data,
 	return 0;
 }
 
+static int panfrost_ioctl_vm_create(struct drm_device *dev, void *data,
+				    struct drm_file *file)
+{
+	struct panfrost_file_priv *priv = file->driver_priv;
+	struct drm_panfrost_vm_create *args = data;
+
+	if (args->flags || args->pad)
+		return -EINVAL;
+
+	return panfrost_mmu_enable_vm_bind(priv->mmu, &args->user_va_range);
+}
+
+static int panfrost_ioctl_vm_bind(struct drm_device *dev, void *data,
+				  struct drm_file *file)
+{
+	struct panfrost_file_priv *priv = file->driver_priv;
+	struct drm_panfrost_vm_bind *args = data;
+
+	return panfrost_mmu_vm_bind(file, priv->mmu, args);
+}
+
 int panfrost_unstable_ioctl_check(void)
 {
 	if (!unstable_ioctls)
@@ -720,6 +764,7 @@ panfrost_postclose(struct drm_device *dev, struct drm_file *file)
 
 	panfrost_perfcnt_close(file);
 	panfrost_jm_close(file);
+	panfrost_mmu_vm_flush_work(panfrost_priv->mmu);
 
 	panfrost_mmu_ctx_put(panfrost_priv->mmu);
 	kfree(panfrost_priv);
@@ -743,6 +788,8 @@ static const struct drm_ioctl_desc panfrost_drm_driver_ioctls[] = {
 	PANFROST_IOCTL(JM_CTX_DESTROY,	jm_ctx_destroy,	DRM_RENDER_ALLOW),
 	PANFROST_IOCTL(SYNC_BO,		sync_bo,	DRM_RENDER_ALLOW),
 	PANFROST_IOCTL(QUERY_BO_INFO,	query_bo_info,	DRM_RENDER_ALLOW),
+	PANFROST_IOCTL(VM_CREATE,	vm_create,	DRM_RENDER_ALLOW),
+	PANFROST_IOCTL(VM_BIND,		vm_bind,	DRM_RENDER_ALLOW),
 };
 
 static void panfrost_gpu_show_fdinfo(struct panfrost_device *pfdev,
@@ -809,9 +856,12 @@ static const struct file_operations panfrost_drm_driver_fops = {
  *	   PANFROST_IOCTL_QUERY_BO_INFO and
  *	   DRM_PANFROST_PARAM_SELECTED_COHERENCY
  * - 1.7 - adds PERFCNT_DUMP state field
+ * - 1.8 - adds explicit VM_CREATE / VM_BIND ioctls, 48-bit user VA space,
+ *	   sparse mappings, and DRIVER_SYNCOBJ_TIMELINE
  */
 static const struct drm_driver panfrost_drm_driver = {
-	.driver_features	= DRIVER_RENDER | DRIVER_GEM | DRIVER_SYNCOBJ,
+	.driver_features	= DRIVER_RENDER | DRIVER_GEM | DRIVER_SYNCOBJ |
+				  DRIVER_SYNCOBJ_TIMELINE,
 	.open			= panfrost_open,
 	.postclose		= panfrost_postclose,
 	.show_fdinfo		= panfrost_show_fdinfo,
@@ -821,7 +871,7 @@ static const struct drm_driver panfrost_drm_driver = {
 	.name			= "panfrost",
 	.desc			= "panfrost DRM",
 	.major			= 1,
-	.minor			= 7,
+	.minor			= 8,
 
 	.gem_create_object	= panfrost_gem_create_object,
 	.gem_prime_import	= panfrost_gem_prime_import,
