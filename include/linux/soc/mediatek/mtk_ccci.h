@@ -22,6 +22,7 @@
 #include <linux/regmap.h>
 #include <linux/regulator/consumer.h>
 #include <linux/spinlock.h>
+#include <linux/notifier.h>
 #include <linux/types.h>
 #include <linux/soc/mediatek/mtk_sip_svc.h>
 #include <linux/wait.h>
@@ -627,5 +628,32 @@ void mtk_ccci_fs_rx(struct mtk_ccci_dev *ccci, const u8 *pkt, u32 len);
 int mtk_ccci_aud_register(struct mtk_ccci_dev *ccci);
 void mtk_ccci_aud_unregister(struct mtk_ccci_dev *ccci);
 void mtk_ccci_aud_rx(struct mtk_ccci_dev *ccci, const u8 *pkt, u32 len);
+
+#if IS_REACHABLE(CONFIG_MTK_CCCI_SOC)
+enum mtk_ccci_state mtk_ccci_get_md_state(void);
+int mtk_ccci_register_state_notifier(struct notifier_block *nb);
+int mtk_ccci_unregister_state_notifier(struct notifier_block *nb);
+int mtk_ccci_get_consys_smem(phys_addr_t *phys, size_t *size);
+#else
+static inline enum mtk_ccci_state mtk_ccci_get_md_state(void)
+{
+	return MTK_CCCI_STATE_INIT;
+}
+
+static inline int mtk_ccci_register_state_notifier(struct notifier_block *nb)
+{
+	return -ENODEV;
+}
+
+static inline int mtk_ccci_unregister_state_notifier(struct notifier_block *nb)
+{
+	return -ENODEV;
+}
+
+static inline int mtk_ccci_get_consys_smem(phys_addr_t *phys, size_t *size)
+{
+	return -ENODEV;
+}
+#endif
 
 #endif /* __MTK_CCCI_H__ */

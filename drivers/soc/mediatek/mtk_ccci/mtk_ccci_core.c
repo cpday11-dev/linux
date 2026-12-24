@@ -19,6 +19,7 @@
 #include <linux/mfd/syscon.h>
 #include <linux/minmax.h>
 #include <linux/module.h>
+#include <linux/notifier.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
 #include <linux/of_irq.h>
@@ -31,6 +32,66 @@
 #include <linux/timekeeping.h>
 
 #include <linux/soc/mediatek/mtk_ccci.h>
+
+static DEFINE_SPINLOCK(mtk_ccci_global_lock);
+static struct mtk_ccci_dev *mtk_ccci_global_dev;
+static ATOMIC_NOTIFIER_HEAD(mtk_ccci_state_notifiers);
+
+static void mtk_ccci_set_state(struct mtk_ccci_dev *ccci,
+			       enum mtk_ccci_state state)
+{
+	WRITE_ONCE(ccci->state, state);
+	atomic_notifier_call_chain(&mtk_ccci_state_notifiers, state, ccci);
+}
+
+enum mtk_ccci_state mtk_ccci_get_md_state(void)
+{
+	unsigned long flags;
+	enum mtk_ccci_state state = MTK_CCCI_STATE_INIT;
+
+	spin_lock_irqsave(&mtk_ccci_global_lock, flags);
+	if (mtk_ccci_global_dev)
+		state = READ_ONCE(mtk_ccci_global_dev->state);
+	spin_unlock_irqrestore(&mtk_ccci_global_lock, flags);
+
+	return state;
+}
+EXPORT_SYMBOL_GPL(mtk_ccci_get_md_state);
+
+int mtk_ccci_register_state_notifier(struct notifier_block *nb)
+{
+	return atomic_notifier_chain_register(&mtk_ccci_state_notifiers, nb);
+}
+EXPORT_SYMBOL_GPL(mtk_ccci_register_state_notifier);
+
+int mtk_ccci_unregister_state_notifier(struct notifier_block *nb)
+{
+	return atomic_notifier_chain_unregister(&mtk_ccci_state_notifiers, nb);
+}
+EXPORT_SYMBOL_GPL(mtk_ccci_unregister_state_notifier);
+
+int mtk_ccci_get_consys_smem(phys_addr_t *phys, size_t *size)
+{
+	unsigned long flags;
+	int ret = -ENODEV;
+
+	if (!phys || !size)
+		return -EINVAL;
+
+	spin_lock_irqsave(&mtk_ccci_global_lock, flags);
+	if (mtk_ccci_global_dev &&
+	    mtk_ccci_global_dev->c_smem_phys &&
+	    mtk_ccci_global_dev->smem.consys.size) {
+		*phys = mtk_ccci_global_dev->c_smem_phys +
+			mtk_ccci_global_dev->smem.consys.ap_off;
+		*size = mtk_ccci_global_dev->smem.consys.size;
+		ret = 0;
+	}
+	spin_unlock_irqrestore(&mtk_ccci_global_lock, flags);
+
+	return ret;
+}
+EXPORT_SYMBOL_GPL(mtk_ccci_get_consys_smem);
 
 /* Gen95 (MT6789 / MT6295M) CCIF0 normal and exception ringbuffer sizes */
 static const u32 mtk_ccif_rx_sz[MTK_CCIF_QUEUE_NUM] = {
@@ -1153,12 +1214,12 @@ static void mtk_ccci_handle_sram_rx(struct mtk_ccci_dev *ccci)
 	    dl_hdr.data[1] == CCCI_MD_INIT_START_BOOT &&
 	    dl_hdr.reserved == CCCI_MD_INIT_CHK_ID) {
 		atomic_set(&ccci->hs1_done, 1);
-		WRITE_ONCE(ccci->state, MTK_CCCI_STATE_HS1_DONE);
+		mtk_ccci_set_state(ccci, MTK_CCCI_STATE_HS1_DONE);
 		complete(&ccci->hs1_comp);
 		dev_dbg(ccci->dev, "HS1 complete — negotiating runtime features\n");
 
 		if (mtk_ccci_prepare_and_send_hs2(ccci, &md_q))
-			WRITE_ONCE(ccci->state, MTK_CCCI_STATE_FAILED);
+			mtk_ccci_set_state(ccci, MTK_CCCI_STATE_FAILED);
 	}
 }
 
@@ -1218,13 +1279,13 @@ static void mtk_ccci_drain_queue(struct mtk_ccci_dev *ccci, u32 q)
 			if (hdr.data[1] == CCCI_MD_INIT_START_BOOT &&
 			    hdr.reserved != CCCI_MD_INIT_CHK_ID) {
 				atomic_set(&ccci->hs2_done, 1);
-				WRITE_ONCE(ccci->state, MTK_CCCI_STATE_READY);
+				mtk_ccci_set_state(ccci, MTK_CCCI_STATE_READY);
 				complete(&ccci->hs2_comp);
 				dev_info(ccci->dev, "HS2 complete — MD READY!\n");
 			} else if (hdr.data[1] == CCCI_MD_EX ||
 				   hdr.data[1] == CCCI_MD_EX_REC_OK ||
 				   hdr.data[1] == CCCI_DRV_VER_ERROR) {
-				WRITE_ONCE(ccci->state, MTK_CCCI_STATE_EXCEPTION);
+				mtk_ccci_set_state(ccci, MTK_CCCI_STATE_EXCEPTION);
 				dev_err(ccci->dev, "MD control exception msg=0x%x len=%d rsv=0x%x\n",
 					hdr.data[1], ret, hdr.reserved);
 				if (ret > sizeof(hdr))
@@ -1435,7 +1496,7 @@ static void mtk_ccci_exp_work(struct work_struct *work)
 		if (exp & BIT(MTK_CCIF_D2H_EX_INIT)) {
 			int ack_ret;
 
-			WRITE_ONCE(ccci->state, MTK_CCCI_STATE_EXCEPTION);
+			mtk_ccci_set_state(ccci, MTK_CCCI_STATE_EXCEPTION);
 			mtk_ccci_dump_ee_info(ccci, "INIT", exp);
 			mtk_ccci_dump_timeout_state(ccci);
 			ack_ret = mtk_ccif_ring_doorbell(ccci, MTK_CCIF_H2D_EX_ACK);
@@ -1515,7 +1576,7 @@ static irqreturn_t mtk_ccci_wdt_irq(int irq, void *data)
 	int cnt = atomic_inc_return(&ccci->wdt_count);
 
 	disable_irq_nosync(irq);
-	ccci->state = MTK_CCCI_STATE_EXCEPTION;
+	mtk_ccci_set_state(ccci, MTK_CCCI_STATE_EXCEPTION);
 	dev_err(ccci->dev, "MD WDT interrupt #%d asserted!\n", cnt);
 	return IRQ_HANDLED;
 }
@@ -1531,7 +1592,7 @@ static int mtk_ccci_park_md(struct mtk_ccci_dev *ccci)
 	ret = pm_runtime_resume_and_get(ccci->dev);
 	if (ret) {
 		dev_err(ccci->dev, "initial pm_runtime_resume_and_get failed: %d\n", ret);
-		WRITE_ONCE(ccci->state, MTK_CCCI_STATE_FAILED);
+		mtk_ccci_set_state(ccci, MTK_CCCI_STATE_FAILED);
 		return ret;
 	}
 
@@ -1541,7 +1602,7 @@ static int mtk_ccci_park_md(struct mtk_ccci_dev *ccci)
 		dev_err(ccci->dev,
 			"EL3 CCCI_CONTROL SMC rejected (%d, a0=0x%lx)\n",
 			ret, res.a0);
-		WRITE_ONCE(ccci->state, MTK_CCCI_STATE_FAILED);
+		mtk_ccci_set_state(ccci, MTK_CCCI_STATE_FAILED);
 		return ret;
 	}
 	dev_dbg(ccci->dev, "pre-reset MD boot_status=0x%lx/0x%lx\n",
@@ -1582,7 +1643,7 @@ static int mtk_ccci_park_md(struct mtk_ccci_dev *ccci)
 		dev_err(ccci->dev,
 			"CCIF0 active before reset (rch=0x%x); refusing unsafe MTCMOS off\n",
 			readl(ccci->ccif_ap_base + APCCIF_RCHNUM));
-		WRITE_ONCE(ccci->state, MTK_CCCI_STATE_FAILED);
+		mtk_ccci_set_state(ccci, MTK_CCCI_STATE_FAILED);
 		return -EBUSY;
 	}
 
@@ -1598,7 +1659,7 @@ static int mtk_ccci_park_md(struct mtk_ccci_dev *ccci)
 		ret, pwr_sta);
 	mtk_ccci_smc(MTK_CCCI_SMC_FLIGHT_MODE_SET, 0, 0, &res);
 
-	WRITE_ONCE(ccci->state, MTK_CCCI_STATE_PARKED);
+	mtk_ccci_set_state(ccci, MTK_CCCI_STATE_PARKED);
 	return 0;
 }
 
@@ -1654,7 +1715,7 @@ static void mtk_ccci_boot_work(struct work_struct *work)
 	int ret;
 
 	atomic_set(&ccci->fs_ongoing, 0);
-	WRITE_ONCE(ccci->state, MTK_CCCI_STATE_BOOTING);
+	mtk_ccci_set_state(ccci, MTK_CCCI_STATE_BOOTING);
 
 	/*
 	 * Reset CCIF0 hardware, clear AP+MD SRAM, and install the Gen95
@@ -1696,7 +1757,7 @@ static void mtk_ccci_boot_work(struct work_struct *work)
 	dev_dbg(ccci->dev, "MD MTCMOS ON: ret=%d pwr_sta=0x%08x\n", ret, pwr_sta);
 	if (ret) {
 		dev_err(ccci->dev, "MD MTCMOS power-on failed: %d\n", ret);
-		WRITE_ONCE(ccci->state, MTK_CCCI_STATE_FAILED);
+		mtk_ccci_set_state(ccci, MTK_CCCI_STATE_FAILED);
 		return;
 	}
 
@@ -1732,7 +1793,7 @@ static void mtk_ccci_boot_work(struct work_struct *work)
 		res.a0, res.a1, res.a2, res.a3);
 	if (ret) {
 		dev_err(ccci->dev, "MD_KERNEL_BOOT_UP SMC failed (%d)\n", ret);
-		WRITE_ONCE(ccci->state, MTK_CCCI_STATE_FAILED);
+		mtk_ccci_set_state(ccci, MTK_CCCI_STATE_FAILED);
 		return;
 	}
 
@@ -1742,7 +1803,7 @@ static void mtk_ccci_boot_work(struct work_struct *work)
 			"HS1 timeout (30s, FS-extended)! boot_status=0x%lx/0x%lx\n",
 			res.a1, res.a2);
 		mtk_ccci_dump_timeout_state(ccci);
-		WRITE_ONCE(ccci->state, MTK_CCCI_STATE_FAILED);
+		mtk_ccci_set_state(ccci, MTK_CCCI_STATE_FAILED);
 		return;
 	}
 
@@ -1756,7 +1817,7 @@ static void mtk_ccci_boot_work(struct work_struct *work)
 			atomic_read(&ccci->rpc_count),
 			atomic_read(&ccci->fs_rx_count),
 			atomic_read(&ccci->fs_tx_count));
-		WRITE_ONCE(ccci->state, MTK_CCCI_STATE_FAILED);
+		mtk_ccci_set_state(ccci, MTK_CCCI_STATE_FAILED);
 		return;
 	}
 
@@ -2331,6 +2392,8 @@ static int mtk_ccci_probe(struct platform_device *pdev)
 	}
 
 	device_init_wakeup(&pdev->dev, true);
+	scoped_guard(spinlock_irqsave, &mtk_ccci_global_lock)
+		mtk_ccci_global_dev = ccci;
 	mtk_ccci_park_md(ccci);
 	mtk_ccci_wwan_aux_register(ccci);
 
@@ -2379,6 +2442,11 @@ static void mtk_ccci_remove(struct platform_device *pdev)
 {
 	struct mtk_ccci_dev *ccci = platform_get_drvdata(pdev);
 	int i;
+
+	scoped_guard(spinlock_irqsave, &mtk_ccci_global_lock) {
+		if (mtk_ccci_global_dev == ccci)
+			mtk_ccci_global_dev = NULL;
+	}
 
 	mtk_ccci_wwan_aux_unregister(ccci);
 	mtk_ccci_quiesce(ccci);
