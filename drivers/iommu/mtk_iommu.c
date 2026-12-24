@@ -1234,13 +1234,19 @@ static int mtk_iommu_mm_dts_parse(struct device *dev, struct component_match **m
 
 		/*
 		 * It may have two level smi-common. the node is smi-sub-common if it
-		 * has a new mediatek,smi property. otherwise it is smi-commmon.
+		 * has a new mediatek,smi property. otherwise it is smi-common.
+		 * Note: MT6789 smi-common also carries mediatek,smi phandles to its
+		 * downstream 2x1 DISP sub-commons, so do not walk past smi-common.
 		 */
-		smicomm_node = of_parse_phandle(smi_subcomm_node, "mediatek,smi", 0);
-		if (smicomm_node)
-			of_node_put(smi_subcomm_node);
-		else
+		if (of_device_is_compatible(smi_subcomm_node, "mediatek,mt6789-smi-common")) {
 			smicomm_node = smi_subcomm_node;
+		} else {
+			smicomm_node = of_parse_phandle(smi_subcomm_node, "mediatek,smi", 0);
+			if (smicomm_node)
+				of_node_put(smi_subcomm_node);
+			else
+				smicomm_node = smi_subcomm_node;
+		}
 
 		/*
 		 * All the larbs that connect to one IOMMU must connect with the same

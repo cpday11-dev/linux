@@ -743,6 +743,13 @@ config VIDEO_OV8856
 	  This is a Video4Linux2 sensor driver for the OmniVision
 	  OV8856 camera sensor.
 
+config VIDEO_SC5000CS
+	tristate "SmartSens SC5000CS sensor support"
+	select V4L2_FWNODE
+	help
+	  This is a Video4Linux2 sensor driver for the SmartSens
+	  SC5000CS 12.5MP/50MP MIPI CSI-2 camera sensor.
+
 	  To compile this driver as a module, choose M here: the
 	  module will be called ov8856.
 
@@ -977,6 +984,12 @@ config VIDEO_DW9714
 	  DW9714 is a 10 bit DAC with 120mA output current sink
 	  capability. This is designed for linear control of
 	  voice coil motors, controlled via I2C serial interface.
+
+config VIDEO_GT9772
+	tristate "Giantec GT9772 lens voice coil support"
+	help
+	  This is a Video4Linux2 subdevice driver for the Giantec GT9772
+	  10-bit VCM autofocus actuator controlled over I2C.
 
 config VIDEO_DW9719
 	tristate "DW9719 lens voice coil support"

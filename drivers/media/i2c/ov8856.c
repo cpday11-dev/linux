@@ -21,6 +21,7 @@
 
 #define OV8856_SCLK			144000000ULL
 #define OV8856_XVCLK_19_2		19200000
+#define OV8856_XVCLK_24			24000000
 #define OV8856_DATA_LANES		4
 #define OV8856_RGB_DEPTH		10
 
@@ -181,6 +182,29 @@ static const struct ov8856_mipi_data_rates mipi_data_rate_lane_2 = {
 		{0x0303, 0x01},
 		{0x030b, 0x02},
 		{0x030d, 0x4b},
+		{0x031e, 0x0c}
+	}
+};
+
+static const struct ov8856_mipi_data_rates mipi_data_rate_lane_2_24m = {
+	/* mipi_data_rate_1296mbps from 24 MHz XVCLK (matches 19.2 MHz * 0x43 = 1286 Mbps) */
+	{
+		{0x0103, 0x01},
+		{0x0100, 0x00},
+		{0x0302, 0x36},
+		{0x0303, 0x00},
+		{0x030b, 0x02},
+		{0x030d, 0x3c},
+		{0x031e, 0x0c}
+	},
+	/* mipi_data_rate_720mbps from 24 MHz XVCLK */
+	{
+		{0x0103, 0x01},
+		{0x0100, 0x00},
+		{0x0302, 0x3c},
+		{0x0303, 0x01},
+		{0x030b, 0x02},
+		{0x030d, 0x3c},
 		{0x031e, 0x0c}
 	}
 };
@@ -1449,6 +1473,7 @@ struct ov8856 {
 
 	/* True if the device has been identified */
 	bool identified;
+	u32 xvclk_rate;
 };
 
 struct ov8856_lane_cfg {
@@ -1976,11 +2001,10 @@ err_ctrl_handler_free:
 	return ret;
 }
 
-static void ov8856_update_pad_format(struct ov8856 *ov8856,
-				     const struct ov8856_mode *mode,
-				     struct v4l2_mbus_framefmt *fmt)
+static u32 ov8856_update_pad_format(const struct ov8856_mode *mode,
+				    struct v4l2_mbus_framefmt *fmt)
 {
-	int index;
+	u32 index;
 
 	fmt->width = mode->width;
 	fmt->height = mode->height;
@@ -1990,8 +2014,8 @@ static void ov8856_update_pad_format(struct ov8856 *ov8856,
 	if (index == ARRAY_SIZE(ov8856_mbus_codes))
 		index = mode->default_mbus_index;
 	fmt->code = ov8856_mbus_codes[index];
-	ov8856->cur_mbus_index = index;
 	fmt->field = V4L2_FIELD_NONE;
+	return index;
 }
 
 static int ov8856_start_streaming(struct ov8856 *ov8856)
@@ -2004,7 +2028,21 @@ static int ov8856_start_streaming(struct ov8856 *ov8856)
 		return ret;
 
 	link_freq_index = ov8856->cur_mode->link_freq_index;
-	reg_list = &ov8856->priv_lane->link_freq_configs[link_freq_index].reg_list;
+	if (ov8856->xvclk_rate == OV8856_XVCLK_24 && ov8856->nlanes == 2) {
+		static const struct ov8856_reg_list lane2_24m_lists[2] = {
+			{
+				.num_of_regs = ARRAY_SIZE(mipi_data_rate_lane_2_24m.regs_0),
+				.regs = mipi_data_rate_lane_2_24m.regs_0,
+			},
+			{
+				.num_of_regs = ARRAY_SIZE(mipi_data_rate_lane_2_24m.regs_1),
+				.regs = mipi_data_rate_lane_2_24m.regs_1,
+			},
+		};
+		reg_list = &lane2_24m_lists[link_freq_index];
+	} else {
+		reg_list = &ov8856->priv_lane->link_freq_configs[link_freq_index].reg_list;
+	}
 
 	ret = ov8856_write_reg_list(ov8856, reg_list);
 	if (ret) {
@@ -2134,17 +2172,20 @@ static int ov8856_set_format(struct v4l2_subdev *sd,
 	const struct ov8856_mode *mode;
 	s32 vblank_def, h_blank;
 
+	u32 mbus_idx;
+
 	mode = v4l2_find_nearest_size(ov8856->priv_lane->supported_modes,
 				      ov8856->modes_size,
 				      width, height, fmt->format.width,
 				      fmt->format.height);
 
 	mutex_lock(&ov8856->mutex);
-	ov8856_update_pad_format(ov8856, mode, &fmt->format);
+	mbus_idx = ov8856_update_pad_format(mode, &fmt->format);
 	if (fmt->which == V4L2_SUBDEV_FORMAT_TRY) {
 		*v4l2_subdev_state_get_format(sd_state, fmt->pad) = fmt->format;
 	} else {
 		ov8856->cur_mode = mode;
+		ov8856->cur_mbus_index = mbus_idx;
 		__v4l2_ctrl_s_ctrl(ov8856->link_freq, mode->link_freq_index);
 		__v4l2_ctrl_s_ctrl_int64(ov8856->pixel_rate,
 					 to_rate(ov8856->priv_lane->link_freq_menu_items,
@@ -2179,11 +2220,15 @@ static int ov8856_get_format(struct v4l2_subdev *sd,
 	struct ov8856 *ov8856 = to_ov8856(sd);
 
 	mutex_lock(&ov8856->mutex);
-	if (fmt->which == V4L2_SUBDEV_FORMAT_TRY)
+	if (fmt->which == V4L2_SUBDEV_FORMAT_TRY) {
 		fmt->format = *v4l2_subdev_state_get_format(sd_state,
 							    fmt->pad);
-	else
-		ov8856_update_pad_format(ov8856, ov8856->cur_mode, &fmt->format);
+	} else {
+		fmt->format.width = ov8856->cur_mode->width;
+		fmt->format.height = ov8856->cur_mode->height;
+		fmt->format.code = ov8856_mbus_codes[ov8856->cur_mbus_index];
+		fmt->format.field = V4L2_FIELD_NONE;
+	}
 
 	mutex_unlock(&ov8856->mutex);
 
@@ -2231,7 +2276,7 @@ static int ov8856_open(struct v4l2_subdev *sd, struct v4l2_subdev_fh *fh)
 	struct ov8856 *ov8856 = to_ov8856(sd);
 
 	mutex_lock(&ov8856->mutex);
-	ov8856_update_pad_format(ov8856, &ov8856->priv_lane->supported_modes[0],
+	ov8856_update_pad_format(&ov8856->priv_lane->supported_modes[0],
 				 v4l2_subdev_state_get_format(fh->state, 0));
 	mutex_unlock(&ov8856->mutex);
 
@@ -2242,11 +2287,32 @@ static const struct v4l2_subdev_video_ops ov8856_video_ops = {
 	.s_stream = ov8856_set_stream,
 };
 
+static int ov8856_get_selection(struct v4l2_subdev *sd,
+				const struct v4l2_subdev_client_info *ci,
+				struct v4l2_subdev_state *sd_state,
+				struct v4l2_subdev_selection *sel)
+{
+	switch (sel->target) {
+	case V4L2_SEL_TGT_NATIVE_SIZE:
+	case V4L2_SEL_TGT_CROP_BOUNDS:
+	case V4L2_SEL_TGT_CROP_DEFAULT:
+	case V4L2_SEL_TGT_CROP:
+		sel->r.left = 0;
+		sel->r.top = 0;
+		sel->r.width = 3280;
+		sel->r.height = 2464;
+		return 0;
+	default:
+		return -EINVAL;
+	}
+}
+
 static const struct v4l2_subdev_pad_ops ov8856_pad_ops = {
 	.set_fmt = ov8856_set_format,
 	.get_fmt = ov8856_get_format,
 	.enum_mbus_code = ov8856_enum_mbus_code,
 	.enum_frame_size = ov8856_enum_frame_size,
+	.get_selection = ov8856_get_selection,
 };
 
 static const struct v4l2_subdev_ops ov8856_subdev_ops = {
@@ -2284,7 +2350,8 @@ static int ov8856_get_hwcfg(struct ov8856 *ov8856)
 				     "could not get xvclk clock\n");
 
 	xvclk_rate = clk_get_rate(ov8856->xvclk);
-	if (xvclk_rate != OV8856_XVCLK_19_2)
+	ov8856->xvclk_rate = xvclk_rate;
+	if (xvclk_rate != OV8856_XVCLK_19_2 && xvclk_rate != OV8856_XVCLK_24)
 		dev_warn(dev, "external clock rate %u is unsupported",
 			 xvclk_rate);
 

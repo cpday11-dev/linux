@@ -894,6 +894,55 @@
 	status = "okay";
 };
 
+&smi_sub_comm_cam0 {
+	status = "okay";
+};
+
+&smi_sub_comm_cam1 {
+	status = "okay";
+};
+
+&larb13 {
+	status = "okay";
+};
+
+&camsv2 {
+	status = "okay";
+};
+
+&camsv3 {
+	status = "okay";
+};
+
+&seninf {
+	pinctrl-names = "default";
+	pinctrl-0 = <&cam_mclk_pins_default>;
+	status = "okay";
+
+	ports {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		port@0 {
+			reg = <0>;
+
+			seninf_in0: endpoint {
+				data-lanes = <1 2 3 4>;
+				remote-endpoint = <&sc5000cs_out>;
+			};
+		};
+
+		port@2 {
+			reg = <2>;
+
+			seninf_in2: endpoint {
+				data-lanes = <1 2>;
+				remote-endpoint = <&ov8856_out>;
+			};
+		};
+	};
+};
+
 &iommu_mm {
 	status = "okay";
 };
@@ -1012,6 +1061,127 @@
 				typec_hs: endpoint {
 					remote-endpoint = <&usb2_role>;
 				};
+			};
+		};
+	};
+
+	et5907: pmic@35 {
+		compatible = "etek,et5907";
+		reg = <0x35>;
+		reset-gpios = <&pio 159 GPIO_ACTIVE_HIGH>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&et5907_pins_default>;
+
+		regulators {
+			et5907_ldo1: ldo1 {
+				regulator-name = "et5907-ldo1";
+				regulator-min-microvolt = <1200000>;
+				regulator-max-microvolt = <1200000>;
+			};
+
+			et5907_ldo2: ldo2 {
+				regulator-name = "et5907-ldo2";
+				regulator-min-microvolt = <1200000>;
+				regulator-max-microvolt = <1200000>;
+			};
+
+			et5907_ldo3: ldo3 {
+				regulator-name = "et5907-ldo3";
+				regulator-min-microvolt = <1800000>;
+				regulator-max-microvolt = <1800000>;
+			};
+
+			et5907_ldo4: ldo4 {
+				regulator-name = "et5907-ldo4";
+				regulator-min-microvolt = <1800000>;
+				regulator-max-microvolt = <1800000>;
+			};
+
+			et5907_ldo5: ldo5 {
+				regulator-name = "et5907-ldo5";
+				regulator-min-microvolt = <2800000>;
+				regulator-max-microvolt = <2800000>;
+			};
+
+			et5907_ldo6: ldo6 {
+				regulator-name = "et5907-ldo6";
+				regulator-min-microvolt = <2800000>;
+				regulator-max-microvolt = <2800000>;
+			};
+
+			et5907_ldo7: ldo7 {
+				regulator-name = "et5907-ldo7";
+				regulator-min-microvolt = <2800000>;
+				regulator-max-microvolt = <2800000>;
+			};
+		};
+	};
+};
+
+&i2c4 {
+	status = "okay";
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c4_pins_default>;
+	clock-frequency = <400000>;
+
+	ov8856: camera@36 {
+		compatible = "ovti,ov8856";
+		reg = <0x36>;
+		clocks = <&topckgen CLK_TOP_CAMTG_SEL>;
+		clock-names = "xvclk";
+		assigned-clocks = <&topckgen CLK_TOP_CAMTG_SEL>;
+		assigned-clock-parents = <&topckgen CLK_TOP_UNIVPLL_192M_D8>;
+		dovdd-supply = <&et5907_ldo3>;
+		avdd-supply = <&et5907_ldo7>;
+		dvdd-supply = <&et5907_ldo2>;
+		reset-gpios = <&pio 16 GPIO_ACTIVE_LOW>;
+		orientation = <0>;
+		rotation = <90>;
+
+		port {
+			ov8856_out: endpoint {
+				data-lanes = <1 2>;
+				link-frequencies = /bits/ 64 <720000000 360000000>;
+				remote-endpoint = <&seninf_in2>;
+			};
+		};
+	};
+};
+
+&i2c8 {
+	status = "okay";
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c8_pins_default>;
+	clock-frequency = <400000>;
+
+	gt9772: lens@c {
+		compatible = "giantec,gt9772";
+		reg = <0x0c>;
+		vcc-supply = <&et5907_ldo5>;
+		vio-supply = <&et5907_ldo3>;
+	};
+
+	sc5000cs: camera@10 {
+		compatible = "smartsens,sc5000cs";
+		reg = <0x10>;
+		clocks = <&topckgen CLK_TOP_CAMTG3_SEL>;
+		clock-names = "xvclk";
+		assigned-clocks = <&topckgen CLK_TOP_CAMTG3_SEL>;
+		assigned-clock-parents = <&topckgen CLK_TOP_UNIVPLL_192M_D8>;
+		dovdd-supply = <&et5907_ldo3>;
+		dvdd-supply = <&et5907_ldo1>;
+		avdd-supply = <&et5907_ldo6>;
+		pwdn-gpios = <&pio 17 GPIO_ACTIVE_HIGH>;
+		reset-gpios = <&pio 20 GPIO_ACTIVE_HIGH>;
+		lens-focus = <&gt9772>;
+		orientation = <1>;
+		rotation = <270>;
+
+		port {
+			sc5000cs_out: endpoint {
+				data-lanes = <1 2 3 4>;
+				link-frequencies = /bits/ 64 <600000000>;
+				remote-endpoint = <&seninf_in0>;
 			};
 		};
 	};
@@ -1285,6 +1455,37 @@
 			pinmux = <PINMUX_GPIO142__FUNC_SCL6>,
 				 <PINMUX_GPIO143__FUNC_SDA6>;
 			bias-pull-up;
+		};
+	};
+
+	i2c4_pins_default: i2c4-pins {
+		pins-i2c {
+			pinmux = <PINMUX_GPIO138__FUNC_SCL4>,
+				 <PINMUX_GPIO139__FUNC_SDA4>;
+			bias-pull-up;
+		};
+	};
+
+	i2c8_pins_default: i2c8-pins {
+		pins-i2c {
+			pinmux = <PINMUX_GPIO146__FUNC_SCL8>,
+				 <PINMUX_GPIO147__FUNC_SDA8>;
+			bias-pull-up;
+		};
+	};
+
+	et5907_pins_default: et5907-pins {
+		pins-rst {
+			pinmux = <PINMUX_GPIO159__FUNC_GPIO159>;
+			output-high;
+		};
+	};
+
+	cam_mclk_pins_default: cam-mclk-pins {
+		pins-mclk {
+			pinmux = <PINMUX_GPIO126__FUNC_CMMCLK0>,
+				 <PINMUX_GPIO128__FUNC_CMMCLK2>;
+			drive-strength = <MTK_DRIVE_4mA>;
 		};
 	};
 
