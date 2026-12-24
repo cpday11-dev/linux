@@ -1,0 +1,228 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/soc/mediatek/mediatek,mt6789-connsys.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: MediaTek MT6789 CONNSYS Connectivity Subsystem
+
+maintainers:
+  - cpday11-dev <dev@cpday11-dev.github.io>
+
+description: |
+  The MediaTek MT6789 (Helio G99 / SOC2_2) CONNSYS connectivity subsystem
+  combines a dedicated ARM Cortex-R4/N9 MCU, BTIF + APDMA VFF transport
+  (mediatek,btif), PMIC/EMI/clock power-control block (mediatek,mt6789-consys),
+  and AXI WFDMA/PDMA Wi-Fi controller (mediatek,wifi) paired with an MT6631
+  or MT6635 RF A-die.
+
+  Note that stock MediaTek LK bootloaders dynamically patch emi-addr and/or
+  memory-region properties on the consys and wifi nodes by matching their
+  compatible strings.
+
+properties:
+  compatible:
+    enum:
+      - mediatek,mt6789-consys
+      - mediatek,btif
+      - mediatek,wifi
+
+  reg:
+    minItems: 1
+    maxItems: 12
+
+  interrupts:
+    minItems: 1
+    maxItems: 3
+
+  clocks:
+    minItems: 1
+    maxItems: 2
+
+  clock-names:
+    minItems: 1
+    maxItems: 2
+
+  power-domains:
+    maxItems: 1
+
+  pmic:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: Phandle to the MediaTek MT6358/MT6366 PMIC node.
+
+  vcn18-supply:
+    description: 1.8V CONNSYS digital/IO regulator supply.
+
+  vcn28-supply:
+    description: 2.8V CONNSYS analog regulator supply.
+
+  vcn33_bt-supply:
+    description: 3.3V Bluetooth PA regulator supply.
+
+  vcn33_wifi-supply:
+    description: 3.3V Wi-Fi PA regulator supply.
+
+  emi-addr:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Physical base address of the EMI MPU reserved region (patched by LK).
+
+  emi-size:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Size in bytes of the EMI MPU reserved region.
+
+  emi-alignment:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Alignment requirement for LK dynamic EMI allocation.
+
+  emi-max-addr:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Maximum physical address for LK dynamic EMI allocation.
+
+  memory-region:
+    maxItems: 1
+    description: Optional reserved-memory phandle for the CONNSYS or Wi-Fi EMI pool.
+
+  "#thermal-sensor-cells":
+    const: 0
+
+  local-mac-address:
+    description: Optional 6-byte Wi-Fi factory MAC address.
+
+  local-bd-address:
+    description: Optional 6-byte Bluetooth device address (little-endian).
+
+required:
+  - compatible
+  - reg
+  - interrupts
+
+allOf:
+  - if:
+      properties:
+        compatible:
+          contains:
+            const: mediatek,mt6789-consys
+    then:
+      properties:
+        reg:
+          items:
+            - description: CONN_MCU_CONFIG (0x18002000)
+            - description: TOPRGU / AP_RGU (0x10007000)
+            - description: INFRACFG_AO (0x10001000)
+            - description: SPM / SCPSYS (0x10006000)
+            - description: CONN_HIF_ON (0x18007000)
+            - description: CONN_TOP_MISC_OFF (0x180B1000)
+            - description: MCU_CFG_ON (0x180A3000)
+            - description: MCU_CIRQ (0x180A5000)
+            - description: CONN_TOP_MISC_ON (0x180C1000)
+            - description: CONN_HIF_PDMA (0x18004000)
+            - description: AP_PCCIF4 (0x1024C000)
+            - description: PERICFG (0x10003000)
+        interrupts:
+          items:
+            - description: BTIF wakeup IRQ (GIC SPI 410)
+            - description: CONNSYS bus-hang / WDT IRQ (GIC SPI 111)
+            - description: CONNSYS firmware log IRQ (GIC SPI 411)
+      required:
+        - power-domains
+        - clocks
+        - clock-names
+  - if:
+      properties:
+        compatible:
+          contains:
+            const: mediatek,btif
+    then:
+      properties:
+        reg:
+          items:
+            - description: BTIF controller registers (0x1100C000)
+            - description: APDMA TX VFF registers (0x10217B00)
+            - description: APDMA RX VFF registers (0x10217B80)
+        interrupts:
+          items:
+            - description: BTIF IRQ (GIC SPI 190)
+            - description: APDMA TX VFF IRQ (GIC SPI 184)
+            - description: APDMA RX VFF IRQ (GIC SPI 185)
+        clock-names:
+          items:
+            - const: btifc
+            - const: apdmac
+      required:
+        - clocks
+        - clock-names
+  - if:
+      properties:
+        compatible:
+          contains:
+            const: mediatek,wifi
+    then:
+      properties:
+        reg:
+          maxItems: 1
+        interrupts:
+          maxItems: 1
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/clock/mt6789-clk.h>
+    #include <dt-bindings/interrupt-controller/arm-gic.h>
+    #include <dt-bindings/interrupt-controller/irq.h>
+    #include <dt-bindings/power/mt6789-power.h>
+
+    soc {
+      #address-cells = <2>;
+      #size-cells = <2>;
+
+      btif@1100c000 {
+        compatible = "mediatek,btif";
+        reg = <0 0x1100c000 0 0x1000>,
+              <0 0x10217b00 0 0x0080>,
+              <0 0x10217b80 0 0x0080>;
+        interrupts = <GIC_SPI 190 IRQ_TYPE_LEVEL_HIGH>,
+                     <GIC_SPI 184 IRQ_TYPE_LEVEL_HIGH>,
+                     <GIC_SPI 185 IRQ_TYPE_LEVEL_HIGH>;
+        clocks = <&infracfg_ao CLK_IFRAO_BTIF>,
+                 <&infracfg_ao CLK_IFRAO_AP_DMA>;
+        clock-names = "btifc", "apdmac";
+      };
+
+      wifi@18000000 {
+        compatible = "mediatek,wifi";
+        reg = <0 0x18000000 0 0x100000>;
+        interrupts = <GIC_SPI 409 IRQ_TYPE_LEVEL_HIGH>;
+        emi-addr = <0x00>;
+        emi-size = <0x600000>;
+        emi-alignment = <0x1000000>;
+        emi-max-addr = <0xc0000000>;
+      };
+
+      consys@18002000 {
+        compatible = "mediatek,mt6789-consys";
+        #thermal-sensor-cells = <0>;
+        reg = <0 0x18002000 0 0x1000>,
+              <0 0x10007000 0 0x0100>,
+              <0 0x10001000 0 0x1000>,
+              <0 0x10006000 0 0x1000>,
+              <0 0x18007000 0 0x1000>,
+              <0 0x180b1000 0 0x1000>,
+              <0 0x180a3000 0 0x1000>,
+              <0 0x180a5000 0 0x0800>,
+              <0 0x180c1000 0 0x1000>,
+              <0 0x18004000 0 0x1000>,
+              <0 0x1024c000 0 0x0040>,
+              <0 0x10003000 0 0x1000>;
+        interrupts = <GIC_SPI 410 IRQ_TYPE_LEVEL_HIGH>,
+                     <GIC_SPI 111 IRQ_TYPE_LEVEL_HIGH>,
+                     <GIC_SPI 411 IRQ_TYPE_LEVEL_HIGH>;
+        power-domains = <&spm MT6789_POWER_DOMAIN_CONN>;
+        emi-addr = <0x00>;
+        emi-size = <0x500000>;
+        emi-alignment = <0x1000000>;
+        emi-max-addr = <0x80000000>;
+        clocks = <&infracfg_ao CLK_IFRAO_CCIF4_AP>;
+        clock-names = "ccif";
+      };
+    };
