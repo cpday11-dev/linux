@@ -31,6 +31,8 @@
 #define MFG_GLOBAL_CON_PWR_CG_FREE_RUN	BIT(19)
 #define MFG_QCHANNEL_CON		0xb4
 #define MFG_QCHANNEL_ENABLE		BIT(4)
+#define MFG_TIMESTAMP			0x130
+#define MFG_TIMESTAMP_EN		(BIT(0) | BIT(1))
 #define MFG_I2M_PROTECTOR_CFG_00	0xf60
 #define MFG_I2M_GPM_ENABLE		BIT(0)
 
@@ -80,6 +82,13 @@ static void mt6789_mfgcfg_external_cg_init(void __iomem *base)
 	val = readl(base + MFG_I2M_PROTECTOR_CFG_00);
 	val |= MFG_I2M_GPM_ENABLE;
 	writel(val, base + MFG_I2M_PROTECTOR_CFG_00);
+
+	/*
+	 * Route the SoC arch-timer TSVALUEB bus into Mali GPU_TIMESTAMP so
+	 * Panfrost SYSTEM_TIMESTAMP queries, VK_KHR_calibrated_timestamps,
+	 * VK_KHR_shader_clock (device scope), and VK_QUERY_TYPE_TIMESTAMP work.
+	 */
+	writel(MFG_TIMESTAMP_EN, base + MFG_TIMESTAMP);
 }
 
 static int mt6789_mfgcfg_enable(struct clk_hw *hw)
