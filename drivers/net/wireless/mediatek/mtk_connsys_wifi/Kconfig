@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config MTK_CONNSYS_WIFI
+	tristate "MediaTek MT6789 CONNSYS SOC2_2 Wi-Fi (mac80211) driver"
+	depends on MTK_CONNSYS && MAC80211
+	depends on ARM64 || COMPILE_TEST
+	help
+	  This enables the in-tree mac80211 wireless driver for MediaTek MT6789
+	  (Helio G99 / SOC2_2 + MT6631/MT6635) integrated CONNSYS Wi-Fi over
+	  AXI WFDMA/PDMA with 2.4/5 GHz HT/VHT80 support, hardware crypto,
+	  and WoWLAN/s2idle power management.
+
+	  To compile this driver as a module, choose M here: the module will
+	  be called mtk-connsys-wifi.
