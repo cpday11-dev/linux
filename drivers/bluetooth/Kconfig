@@ -427,6 +427,16 @@ config BT_MTKUART
 	  Say Y here to compile support for MediaTek Bluetooth UART devices
 	  into the kernel or say M to compile it as module (btmtkuart).
 
+config BT_MTKSTP
+	tristate "MediaTek CONNSYS STP HCI driver"
+	depends on MTK_CONNSYS
+	help
+	  MediaTek Bluetooth HCI driver over the integrated CONNSYS STP/WMT
+	  transport (e.g. MediaTek MT6789 / Helio G99 with MT6631/MT6635 A-die).
+
+	  Say Y here to compile support for MediaTek CONNSYS Bluetooth into
+	  the kernel or say M to compile it as a module (btmtk_stp).
+
 config BT_QCOMSMD
 	tristate "Qualcomm SMD based HCI support"
 	depends on RPMSG || (COMPILE_TEST && RPMSG=n)
