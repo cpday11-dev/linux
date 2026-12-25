@@ -18,14 +18,19 @@
 
 static void mtk_ccci_wwan_register_ports(struct mtk_ccci_dev *ccci)
 {
-	mtk_ccci_at_register(ccci);
+	/*
+	 * Register DPMAIF WWAN netdev ops before AT CMUX bring-up so wwan0
+	 * (and any udev-created secondary links such as wwan1) appear before
+	 * ModemManager probes the per-SIM AT ports.
+	 */
 	mtk_ccci_dpmaif_register_wwan(ccci);
+	mtk_ccci_at_register(ccci);
 }
 
 static void mtk_ccci_wwan_quiesce(struct mtk_ccci_dev *ccci)
 {
-	mtk_ccci_dpmaif_uninit(ccci);
 	mtk_ccci_at_unregister(ccci);
+	mtk_ccci_dpmaif_uninit(ccci);
 }
 
 static const struct mtk_ccci_wwan_ops mtk_ccci_wwan_ops = {

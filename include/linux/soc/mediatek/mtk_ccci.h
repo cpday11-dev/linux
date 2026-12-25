@@ -470,6 +470,7 @@ enum mtk_ccci_state {
 };
 
 struct wwan_port;
+struct mtk_ccci_cmux;
 struct mtk_ccci_dev;
 struct mtk_ccci_dpmaif;
 
@@ -584,7 +585,8 @@ struct mtk_ccci_dev {
 	const struct mtk_ccci_wwan_ops __rcu *wwan_ops;
 
 	struct wwan_port *at_port;
-	spinlock_t at_lock; /* protects at_port and at_open */
+	struct mtk_ccci_cmux *cmux;
+	spinlock_t at_lock; /* protects at_port, at_open, and cmux */
 	bool at_open;
 	struct ratelimit_state at_urc_rs;
 	atomic_t at_rx_count;

@@ -930,6 +930,97 @@ static const struct net_device_ops mtk_dpmaif_netdev_ops = {
 	.ndo_start_xmit = mtk_dpmaif_start_xmit,
 };
 
+static int mtk_dpmaif_park_idle_if_id(struct mtk_ccci_dpmaif *dp, u32 target_id)
+{
+	struct mtk_dpmaif_netif *other;
+	int i;
+
+	other = READ_ONCE(dp->netifs[target_id]);
+	if (!other)
+		return 0;
+	if (netif_running(other->ndev))
+		return -EBUSY;
+
+	for (i = MTK_DPMAIF_MAX_NETIF - 1; i >= 0; i--) {
+		if (!READ_ONCE(dp->netifs[i])) {
+			WRITE_ONCE(dp->netifs[target_id], NULL);
+			WRITE_ONCE(other->if_id, (u32)i);
+			WRITE_ONCE(dp->netifs[i], other);
+			return 0;
+		}
+	}
+
+	return -EBUSY;
+}
+
+static int mtk_dpmaif_rebind_nif(struct mtk_ccci_dpmaif *dp,
+				 struct mtk_dpmaif_netif *nif, u32 new_id)
+{
+	u32 old_id;
+	int ret;
+
+	if (new_id >= MTK_DPMAIF_MAX_NETIF)
+		return -EINVAL;
+
+	old_id = READ_ONCE(nif->if_id);
+	if (old_id == new_id)
+		return 0;
+
+	ret = mtk_dpmaif_park_idle_if_id(dp, new_id);
+	if (ret)
+		return ret;
+
+	if (old_id < MTK_DPMAIF_MAX_NETIF &&
+	    READ_ONCE(dp->netifs[old_id]) == nif)
+		WRITE_ONCE(dp->netifs[old_id], NULL);
+	WRITE_ONCE(nif->if_id, new_id);
+	WRITE_ONCE(dp->netifs[new_id], nif);
+	return 0;
+}
+
+static ssize_t mtk_if_id_show(struct device *dev,
+			      struct device_attribute *attr, char *buf)
+{
+	struct net_device *ndev = to_net_dev(dev);
+	struct mtk_dpmaif_netif *nif = wwan_netdev_drvpriv(ndev);
+
+	return sysfs_emit(buf, "%u\n", READ_ONCE(nif->if_id));
+}
+
+static ssize_t mtk_if_id_store(struct device *dev,
+			       struct device_attribute *attr,
+			       const char *buf, size_t count)
+{
+	struct net_device *ndev = to_net_dev(dev);
+	struct mtk_dpmaif_netif *nif = wwan_netdev_drvpriv(ndev);
+	u32 new_id;
+	int ret;
+
+	ret = kstrtou32(buf, 10, &new_id);
+	if (ret)
+		return ret;
+
+	rtnl_lock();
+	if (!nif->dp || ndev->reg_state != NETREG_REGISTERED) {
+		rtnl_unlock();
+		return -ENODEV;
+	}
+	ret = mtk_dpmaif_rebind_nif(nif->dp, nif, new_id);
+	rtnl_unlock();
+
+	return ret ? ret : count;
+}
+static DEVICE_ATTR_RW(mtk_if_id);
+
+static struct attribute *mtk_dpmaif_netdev_attrs[] = {
+	&dev_attr_mtk_if_id.attr,
+	NULL,
+};
+
+static const struct attribute_group mtk_dpmaif_netdev_group = {
+	.attrs = mtk_dpmaif_netdev_attrs,
+};
+
 static void mtk_dpmaif_wwan_setup(struct net_device *ndev)
 {
 	ndev->mtu = ETH_DATA_LEN;
@@ -941,6 +1032,7 @@ static void mtk_dpmaif_wwan_setup(struct net_device *ndev)
 	ndev->hw_features = NETIF_F_RXCSUM | NETIF_F_GRO;
 	ndev->needs_free_netdev = true;
 	ndev->netdev_ops = &mtk_dpmaif_netdev_ops;
+	ndev->sysfs_groups[0] = &mtk_dpmaif_netdev_group;
 }
 
 static int mtk_dpmaif_wwan_newlink(void *ctxt, struct net_device *ndev,
@@ -952,8 +1044,11 @@ static int mtk_dpmaif_wwan_newlink(void *ctxt, struct net_device *ndev,
 
 	if (if_id >= MTK_DPMAIF_MAX_NETIF)
 		return -EINVAL;
-	if (READ_ONCE(dp->netifs[if_id]))
-		return -EEXIST;
+	if (READ_ONCE(dp->netifs[if_id])) {
+		ret = mtk_dpmaif_park_idle_if_id(dp, if_id);
+		if (ret)
+			return -EEXIST;
+	}
 
 	nif = wwan_netdev_drvpriv(ndev);
 	nif->dp = dp;
@@ -1009,7 +1104,7 @@ int mtk_ccci_dpmaif_set_default_if_id(struct mtk_ccci_dev *ccci, u32 new_id)
 {
 	struct mtk_ccci_dpmaif *dp = ccci->dpmaif;
 	struct mtk_dpmaif_netif *nif;
-	u32 old_id;
+	int ret;
 
 	if (!dp)
 		return -ENODEV;
@@ -1023,25 +1118,10 @@ int mtk_ccci_dpmaif_set_default_if_id(struct mtk_ccci_dev *ccci, u32 new_id)
 		return -ENODEV;
 	}
 
-	old_id = READ_ONCE(nif->if_id);
-	if (old_id == new_id) {
-		rtnl_unlock();
-		return 0;
-	}
-
-	if (READ_ONCE(dp->netifs[new_id])) {
-		rtnl_unlock();
-		return -EBUSY;
-	}
-
-	if (old_id < MTK_DPMAIF_MAX_NETIF &&
-	    READ_ONCE(dp->netifs[old_id]) == nif)
-		WRITE_ONCE(dp->netifs[old_id], NULL);
-	WRITE_ONCE(nif->if_id, new_id);
-	WRITE_ONCE(dp->netifs[new_id], nif);
+	ret = mtk_dpmaif_rebind_nif(dp, nif, new_id);
 	rtnl_unlock();
 
-	return 0;
+	return ret;
 }
 
 static const struct wwan_ops mtk_dpmaif_wwan_ops = {
