@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config VIDEO_MEDIATEK_MT6789_VDEC
+	tristate "MediaTek MT6789 hardware video decoder (H.264 / HEVC / VP9 / VP8)"
+	depends on V4L_PLATFORM_DRIVERS
+	depends on VIDEO_DEV && HAS_DMA
+	depends on ARCH_MEDIATEK || COMPILE_TEST
+	select V4L2_MEM2MEM_DEV
+	select VIDEOBUF2_DMA_CONTIG
+	select MFD_SYSCON
+	help
+	  V4L2 memory-to-memory stateful hardware video decoder driver
+	  for the MediaTek MT6789 (Helio G99) VDEC block, supporting the
+	  SoC-native hardware decoders (VP8, H.264/AVC, H.265/HEVC, VP9)
+	  with direct MMIO control and MM21-to-NV12 detiling.
+
+	  To compile this driver as a module, choose M here: the module
+	  will be called mtk-mt6789-vdec.
