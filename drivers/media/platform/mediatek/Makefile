@@ -5,3 +5,4 @@ obj-y += vcodec/
 obj-y += vpu/
 obj-y += mdp3/
 obj-y += isp/mt6789/
+obj-y += venc_mt6789/

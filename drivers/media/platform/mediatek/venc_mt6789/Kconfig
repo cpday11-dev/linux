@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config VIDEO_MEDIATEK_MT6789_VENC
+	tristate "MediaTek MT6789 hardware video encoder (H.264 / HEVC)"
+	depends on V4L_PLATFORM_DRIVERS
+	depends on VIDEO_DEV
+	depends on ARCH_MEDIATEK || COMPILE_TEST
+	select V4L2_MEM2MEM_DEV
+	select VIDEOBUF2_DMA_CONTIG
+	help
+	  V4L2 memory-to-memory stateful hardware video encoder driver
+	  for the MediaTek MT6789 (Helio G99) VENC block, supporting the
+	  SoC-native H.264/AVC and H.265/HEVC encoders with RCPU rate
+	  control firmware loaded via request_firmware().
+
+	  To compile this driver as a module, choose M here: the module
+	  will be called mtk-mt6789-venc.
