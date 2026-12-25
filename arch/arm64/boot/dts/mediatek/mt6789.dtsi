@@ -1141,6 +1141,37 @@
 			status = "disabled";
 		};
 
+		vdec: video-codec@16020000 {
+			compatible = "mediatek,mt6789-vdec";
+			reg = <0 0x16020000 0 0xa000>,
+			      <0 0x1600f000 0 0x1000>;
+			reg-names = "core", "soc_gcon";
+			mediatek,vdecsys = <&vdecsys>;
+			interrupts = <GIC_SPI 458 IRQ_TYPE_LEVEL_HIGH &ppi_cluster0>;
+			power-domains = <&spm MT6789_POWER_DOMAIN_VDEC>;
+			clocks = <&vdecsys CLK_VDE2_LARB1_CKEN>,
+				 <&vdecsys CLK_VDE2_VDEC_CKEN>,
+				 <&vdecsys CLK_VDE2_VDEC_ACTIVE>,
+				 <&vdecsys CLK_VDE2_VDEC_CKEN_ENG>,
+				 <&topckgen CLK_TOP_VDEC_SEL>;
+			clock-names = "larb", "vdec", "active", "eng", "top_vdec";
+			assigned-clocks = <&topckgen CLK_TOP_VDEC_SEL>;
+			assigned-clock-parents = <&topckgen CLK_TOP_UNIVPLL_D6>;
+			iommus = <&iommu_mm M4U_PORT_L4_VDEC_MC_EXT>,
+				 <&iommu_mm M4U_PORT_L4_VDEC_UFO_EXT>,
+				 <&iommu_mm M4U_PORT_L4_VDEC_PP_EXT>,
+				 <&iommu_mm M4U_PORT_L4_VDEC_PRED_RD_EXT>,
+				 <&iommu_mm M4U_PORT_L4_VDEC_PRED_WR_EXT>,
+				 <&iommu_mm M4U_PORT_L4_VDEC_PPWRAP_EXT>,
+				 <&iommu_mm M4U_PORT_L4_VDEC_TILE_EXT>,
+				 <&iommu_mm M4U_PORT_L4_VDEC_VLD_EXT>,
+				 <&iommu_mm M4U_PORT_L4_VDEC_VLD2_EXT>,
+				 <&iommu_mm M4U_PORT_L4_VDEC_AVC_MV_EXT>,
+				 <&iommu_mm M4U_PORT_L4_VDEC_UFO_ENC_EXT>,
+				 <&iommu_mm M4U_PORT_L4_VDEC_RG_CTRL_DMA_EXT>;
+			status = "disabled";
+		};
+
 		larb7: smi@17010000 {
 			compatible = "mediatek,mt6789-smi-larb";
 			reg = <0 0x17010000 0 0x1000>;
@@ -1150,6 +1181,30 @@
 			clocks = <&vencsys CLK_VEN1_CKE0_LARB>,
 			         <&vencsys CLK_VEN1_CKE2_JPGENC>;
 			clock-names = "apb", "smi";
+			status = "disabled";
+		};
+
+		venc: video-codec@17020000 {
+			compatible = "mediatek,mt6789-venc";
+			reg = <0 0x17020000 0 0x2000>;
+			interrupts = <GIC_SPI 342 IRQ_TYPE_LEVEL_HIGH &ppi_cluster0>;
+			power-domains = <&spm MT6789_POWER_DOMAIN_VENC>;
+			clocks = <&vencsys CLK_VEN1_CKE0_LARB>,
+				 <&vencsys CLK_VEN1_CKE1_VENC>,
+				 <&vencsys CLK_VEN1_CKE5_GALS>,
+				 <&topckgen CLK_TOP_VENC_SEL>;
+			clock-names = "larb", "venc", "gals", "top_venc";
+			assigned-clocks = <&topckgen CLK_TOP_VENC_SEL>;
+			assigned-clock-parents = <&topckgen CLK_TOP_MMPLL_D6>;
+			iommus = <&iommu_mm M4U_PORT_L7_VENC_RCPU>,
+				 <&iommu_mm M4U_PORT_L7_VENC_REC>,
+				 <&iommu_mm M4U_PORT_L7_VENC_BSDMA>,
+				 <&iommu_mm M4U_PORT_L7_VENC_SV_COMV>,
+				 <&iommu_mm M4U_PORT_L7_VENC_RD_COMV>,
+				 <&iommu_mm M4U_PORT_L7_VENC_CUR_LUMA>,
+				 <&iommu_mm M4U_PORT_L7_VENC_CUR_CHROMA>,
+				 <&iommu_mm M4U_PORT_L7_VENC_REF_LUMA>,
+				 <&iommu_mm M4U_PORT_L7_VENC_REF_CHROMA>;
 			status = "disabled";
 		};
 
@@ -1996,6 +2051,13 @@
 			clock-names = "ccif";
 			status = "disabled";
 		};
+	};
+
+	gps: gps {
+		compatible = "mediatek,mt6789-gps", "mediatek,gps";
+		emi-offset = <0x400000>;
+		emi-size = <0x100000>;
+		status = "disabled";
 	};
 
 	thermal_zones: thermal-zones {

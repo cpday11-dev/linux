@@ -894,6 +894,22 @@
 	status = "okay";
 };
 
+&larb4 {
+	status = "okay";
+};
+
+&vdec {
+	status = "okay";
+};
+
+&larb7 {
+	status = "okay";
+};
+
+&venc {
+	status = "okay";
+};
+
 &smi_sub_comm_cam0 {
 	status = "okay";
 };
@@ -1255,6 +1271,18 @@
 };
 
 &wifi {
+	status = "okay";
+};
+
+&gps {
+	pinctrl-names = "default",
+			"gps_l1_lna_disable",
+			"gps_l1_lna_dsp_ctrl",
+			"gps_l1_lna_enable";
+	pinctrl-0 = <&gps_l1_lna_disable>;
+	pinctrl-1 = <&gps_l1_lna_disable>;
+	pinctrl-2 = <&gps_l1_lna_dsp_ctrl>;
+	pinctrl-3 = <&gps_l1_lna_enable>;
 	status = "okay";
 };
 
@@ -1624,6 +1652,26 @@
 				 <PINMUX_GPIO51__FUNC_I2S3_BCK>,
 				 <PINMUX_GPIO52__FUNC_I2S3_LRCK>;
 			bias-disable;
+		};
+	};
+
+	gps_l1_lna_disable: gps-l1-lna-disable-pins {
+		pins-lna {
+			pinmux = <PINMUX_GPIO25__FUNC_GPIO25>;
+			output-low;
+		};
+	};
+
+	gps_l1_lna_dsp_ctrl: gps-l1-lna-dsp-ctrl-pins {
+		pins-lna {
+			pinmux = <PINMUX_GPIO25__FUNC_GPS_L1_ELNA_EN>;
+		};
+	};
+
+	gps_l1_lna_enable: gps-l1-lna-enable-pins {
+		pins-lna {
+			pinmux = <PINMUX_GPIO25__FUNC_GPIO25>;
+			output-high;
 		};
 	};
 };
