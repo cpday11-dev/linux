@@ -169,7 +169,7 @@ static void mtk_connsys_vcn28_hw_mode(struct mtk_connsys_dev *connsys, bool hw)
 
 void mtk_connsys_hw_vcn28_ctrl(struct mtk_connsys_dev *connsys, bool on)
 {
-	if (!connsys->vcn28)
+	if (!connsys->vcn28 || connsys->adie_id == MTK_CONNSYS_ADIE_MT6635)
 		return;
 
 	if (on) {
@@ -736,10 +736,12 @@ int mtk_connsys_hw_power_on(struct mtk_connsys_dev *connsys)
 err_mtcmos:
 	mtk_connsys_mtcmos_ctrl(connsys, false);
 err_rails:
-	if (connsys->vcn28_efuse_on || !connsys->cfg.co_clock_flag) {
+	if (connsys->vcn28_efuse_on || connsys->vcn28_gps_on ||
+	    !connsys->cfg.co_clock_flag) {
 		mtk_connsys_vcn28_hw_mode(connsys, false);
 		mtk_connsys_hw_vcn28_ctrl(connsys, false);
 		connsys->vcn28_efuse_on = false;
+		connsys->vcn28_gps_on = false;
 	}
 	mtk_connsys_set_if_pinmux(connsys, false);
 	mtk_connsys_vcn18_ctrl(connsys, connsys->adie_id, false);
@@ -753,10 +755,12 @@ void mtk_connsys_hw_power_off(struct mtk_connsys_dev *connsys)
 	if (atomic_read(&connsys->powered))
 		mtk_connsys_mtcmos_ctrl(connsys, false);
 
-	if (connsys->vcn28_efuse_on || !connsys->cfg.co_clock_flag) {
+	if (connsys->vcn28_efuse_on || connsys->vcn28_gps_on ||
+	    !connsys->cfg.co_clock_flag) {
 		mtk_connsys_vcn28_hw_mode(connsys, false);
 		mtk_connsys_hw_vcn28_ctrl(connsys, false);
 		connsys->vcn28_efuse_on = false;
+		connsys->vcn28_gps_on = false;
 	}
 	mtk_connsys_set_if_pinmux(connsys, false);
 	mtk_connsys_vcn18_ctrl(connsys, connsys->adie_id, false);

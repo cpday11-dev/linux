@@ -3,8 +3,8 @@
  * MediaTek MT6789 CONNSYS (SOC2_2 + MT6631/MT6635) Core Driver Public API
  *
  * Provides clean in-tree kernel interfaces for CONNSYS power/reset control,
- * STP transport channels (Bluetooth HCI, WMT), A-die identification, and
- * shared EMI access without Android userspace daemons or legacy chardevs.
+ * STP transport channels (Bluetooth HCI, GPS L1/L5, WMT), A-die identification,
+ * and shared EMI access without Android userspace daemons.
  */
 
 #ifndef __LINUX_SOC_MEDIATEK_MTK_CONNSYS_H__
@@ -24,6 +24,7 @@ enum mtk_connsys_func {
 	MTK_CONNSYS_FUNC_FM	= 1,
 	MTK_CONNSYS_FUNC_GPS	= 2,
 	MTK_CONNSYS_FUNC_WIFI	= 3,
+	MTK_CONNSYS_FUNC_GPSL5	= 4,
 	MTK_CONNSYS_FUNC_MAX
 };
 
@@ -35,6 +36,7 @@ enum mtk_connsys_stp_ch {
 	MTK_STP_CH_WMT		= 4,
 	MTK_STP_CH_STP		= 5,
 	MTK_STP_CH_INFO		= 6,
+	MTK_STP_CH_GPSL5	= MTK_STP_CH_INFO,
 	MTK_STP_CH_ANT		= 7,
 	MTK_STP_CH_MAX
 };
@@ -66,6 +68,11 @@ int mtk_connsys_func_on(struct mtk_connsys_dev *connsys,
 			enum mtk_connsys_func func);
 int mtk_connsys_func_off(struct mtk_connsys_dev *connsys,
 			 enum mtk_connsys_func func);
+int mtk_connsys_gps_suspend_ctrl(struct mtk_connsys_dev *connsys,
+				 enum mtk_connsys_func func, bool suspend);
+int mtk_connsys_gps_mcu_ctrl(struct mtk_connsys_dev *connsys,
+			     const u8 *tx_buf, size_t tx_len,
+			     u8 *rx_buf, size_t rx_max, size_t *rx_len);
 
 int mtk_connsys_stp_send(struct mtk_connsys_dev *connsys,
 			 enum mtk_connsys_stp_ch ch,
@@ -82,10 +89,18 @@ int mtk_connsys_unregister_reset_notifier(struct mtk_connsys_dev *connsys,
 					  struct notifier_block *nb);
 int mtk_connsys_trigger_reset(struct mtk_connsys_dev *connsys);
 
+u32 mtk_connsys_get_chip_id(struct mtk_connsys_dev *connsys);
+u32 mtk_connsys_get_hw_ver(struct mtk_connsys_dev *connsys);
+u32 mtk_connsys_get_fw_ver(struct mtk_connsys_dev *connsys);
 u32 mtk_connsys_get_adie_id(struct mtk_connsys_dev *connsys);
+u8 mtk_connsys_get_co_clock_flag(struct mtk_connsys_dev *connsys);
+u32 mtk_connsys_get_gps_lna_pin(struct mtk_connsys_dev *connsys);
+bool mtk_connsys_is_resetting(struct mtk_connsys_dev *connsys);
 char mtk_connsys_get_fw_flavor(struct mtk_connsys_dev *connsys);
 phys_addr_t mtk_connsys_get_emi_phys(struct mtk_connsys_dev *connsys,
 				     size_t *size);
+int mtk_connsys_emi_read(struct mtk_connsys_dev *connsys, u32 offset,
+			 void *buf, size_t len);
 int mtk_connsys_emi_write(struct mtk_connsys_dev *connsys, u32 offset,
 			  const void *buf, size_t len);
 int mtk_connsys_emi_write_u32(struct mtk_connsys_dev *connsys, u32 offset,

@@ -263,7 +263,13 @@ enum mtk_psm_state {
 #define WMT_OP_COEX			0x10
 #define WMT_OP_THERM			0x11
 #define WMT_OP_RF_CAL			0x14
+#define WMT_OP_GPS_MCU_CTRL		0x32
 #define WMT_OP_DEDICATED_LOG		0xF0
+
+#define WMT_FUNC_ID_GPS			0x02
+#define WMT_FUNC_ID_GPSL5		0x06
+
+#define MT6789_SOC_CHIP_ID		0x6789
 
 #define WMT_CMD_TIMEOUT_MS		2500
 
@@ -279,6 +285,7 @@ struct mtk_wmt_cfg {
 	u8 coex_opp_ratio[3];
 	u8 coex_ble_ratio[3];
 	u32 vcn33_uv;
+	u32 gps_lna_pin;
 	bool disable_deep_sleep;
 };
 
@@ -394,7 +401,9 @@ struct mtk_connsys_dev {
 	u32 hw_ver;
 	u32 fw_ver;
 	unsigned long active_funcs;	/* bitmask of enum mtk_connsys_func */
+	unsigned long suspended_funcs;	/* HW-suspended GPS functions */
 	bool vcn28_efuse_on;
+	bool vcn28_gps_on;
 
 	/* RF calibration backup for warm reset */
 	u8 *bt_cal_buf;
@@ -472,7 +481,13 @@ int mtk_wmt_cmd(struct mtk_connsys_dev *connsys, u8 opcode,
 		const void *param, size_t param_len,
 		u8 *evt_buf, size_t evt_buf_sz, size_t *evt_len_out);
 int mtk_wmt_sw_init(struct mtk_connsys_dev *connsys, bool is_warm_reset);
+int mtk_wmt_utc_sync(struct mtk_connsys_dev *connsys);
 int mtk_wmt_bt_func_ctrl(struct mtk_connsys_dev *connsys, bool on);
+int mtk_wmt_gps_func_ctrl(struct mtk_connsys_dev *connsys,
+			  enum mtk_connsys_func func, bool on);
+int mtk_wmt_gps_mcu_ctrl(struct mtk_connsys_dev *connsys,
+			 const u8 *tx_buf, size_t tx_len,
+			 u8 *rx_buf, size_t rx_max, size_t *rx_len);
 int mtk_wmt_read_temp_mc(struct mtk_connsys_dev *connsys, int *temp_mc);
 void mtk_wmt_rx_handler(void *ctx, const u8 *buf, size_t len);
 

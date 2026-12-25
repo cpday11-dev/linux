@@ -83,6 +83,8 @@ static void mtk_wmt_parse_cfg_line(struct mtk_wmt_cfg *cfg, char *line)
 		cfg->coex_ble_ratio[2] = val;
 	else if (!strcmp(key, "vcn33_1_voltage"))
 		cfg->vcn33_uv = val * 1000;
+	else if (!strcmp(key, "wmt_gps_lna_pin"))
+		cfg->gps_lna_pin = val;
 	else if (!strcmp(key, "disable_deep_sleep_cfg"))
 		cfg->disable_deep_sleep = (val != 0);
 }
@@ -478,17 +480,7 @@ int mtk_wmt_sw_init(struct mtk_connsys_dev *connsys, bool is_warm_reset)
 	}
 
 	/* WMT_UTC_SYNC_CMD for dedicated FW log timestamps */
-	{
-		struct timespec64 ts;
-		u8 p[9];
-
-		ktime_get_real_ts64(&ts);
-		p[0] = 0x02;
-		put_unaligned_le32((u32)ts.tv_sec, &p[1]);
-		put_unaligned_le32((u32)(ts.tv_nsec / NSEC_PER_USEC), &p[5]);
-		mtk_wmt_cmd(connsys, WMT_OP_DEDICATED_LOG, p, sizeof(p),
-			    evt, sizeof(evt), &evt_len);
-	}
+	mtk_wmt_utc_sync(connsys);
 
 	mtk_stp_set_ready(connsys, true);
 	mtk_stp_psm_enable(connsys, true);
@@ -498,6 +490,22 @@ int mtk_wmt_sw_init(struct mtk_connsys_dev *connsys, bool is_warm_reset)
 		 connsys->hw_ver, connsys->fw_ver, connsys->adie_id,
 		 connsys->stp.psm_enabled ? "on" : "off");
 	return 0;
+}
+
+int mtk_wmt_utc_sync(struct mtk_connsys_dev *connsys)
+{
+	struct timespec64 ts;
+	u8 p[9];
+	u8 evt[16];
+	size_t evt_len = 0;
+
+	ktime_get_real_ts64(&ts);
+	p[0] = 0x02;
+	put_unaligned_le32((u32)ts.tv_sec, &p[1]);
+	put_unaligned_le32((u32)(ts.tv_nsec / NSEC_PER_USEC), &p[5]);
+
+	return mtk_wmt_cmd(connsys, WMT_OP_DEDICATED_LOG, p, sizeof(p),
+			   evt, sizeof(evt), &evt_len);
 }
 
 int mtk_wmt_bt_func_ctrl(struct mtk_connsys_dev *connsys, bool on)
@@ -521,6 +529,64 @@ int mtk_wmt_bt_func_ctrl(struct mtk_connsys_dev *connsys, bool on)
 
 	if (!on)
 		mtk_connsys_hw_paldo_ctrl(connsys, MTK_CONNSYS_FUNC_BT, false);
+
+	return 0;
+}
+
+int mtk_wmt_gps_func_ctrl(struct mtk_connsys_dev *connsys,
+			  enum mtk_connsys_func func, bool on)
+{
+	u8 p[2];
+	u8 evt[16];
+	size_t evt_len = 0;
+	int ret;
+
+	if (func == MTK_CONNSYS_FUNC_GPS)
+		p[0] = WMT_FUNC_ID_GPS;
+	else if (func == MTK_CONNSYS_FUNC_GPSL5)
+		p[0] = WMT_FUNC_ID_GPSL5;
+	else
+		return -EINVAL;
+
+	p[1] = on ? 1 : 0;
+
+	ret = mtk_wmt_cmd(connsys, WMT_OP_FUNC_CTRL, p, sizeof(p),
+			  evt, sizeof(evt), &evt_len);
+	if (ret || evt_len < 5 || evt[4] != 0x00) {
+		dev_err(connsys->dev,
+			"WMT GPS func %u ctrl(%u) failed (ret=%d len=%zu st=0x%02x)\n",
+			p[0], on, ret, evt_len, evt_len >= 5 ? evt[4] : 0xff);
+		return ret ?: -EIO;
+	}
+
+	return 0;
+}
+
+int mtk_wmt_gps_mcu_ctrl(struct mtk_connsys_dev *connsys,
+			 const u8 *tx_buf, size_t tx_len,
+			 u8 *rx_buf, size_t rx_max, size_t *rx_len)
+{
+	u8 evt[256];
+	size_t evt_len = 0;
+	size_t payload_len, copy;
+	int ret;
+
+	if (!tx_buf || !tx_len || tx_len > MTK_STP_MAX_PKT_LEN - 4)
+		return -EINVAL;
+
+	ret = mtk_wmt_cmd(connsys, WMT_OP_GPS_MCU_CTRL, tx_buf, tx_len,
+			  evt, sizeof(evt), &evt_len);
+	if (ret)
+		return ret;
+	if (evt_len < 4)
+		return -EIO;
+
+	payload_len = min_t(size_t, get_unaligned_le16(&evt[2]), evt_len - 4);
+	copy = rx_buf && rx_max ? min(payload_len, rx_max) : 0;
+	if (copy)
+		memcpy(rx_buf, evt + 4, copy);
+	if (rx_len)
+		*rx_len = copy;
 
 	return 0;
 }

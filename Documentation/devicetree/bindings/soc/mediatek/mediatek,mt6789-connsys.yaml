@@ -13,8 +13,9 @@ description: |
   The MediaTek MT6789 (Helio G99 / SOC2_2) CONNSYS connectivity subsystem
   combines a dedicated ARM Cortex-R4/N9 MCU, BTIF + APDMA VFF transport
   (mediatek,btif), PMIC/EMI/clock power-control block (mediatek,mt6789-consys),
-  and AXI WFDMA/PDMA Wi-Fi controller (mediatek,wifi) paired with an MT6631
-  or MT6635 RF A-die.
+  AXI WFDMA/PDMA Wi-Fi controller (mediatek,wifi), and STP GPS L1/L5 engine
+  with external LNA control (mediatek,mt6789-gps) paired with an MT6631 or
+  MT6635 RF A-die.
 
   Note that stock MediaTek LK bootloaders dynamically patch emi-addr and/or
   memory-region properties on the consys and wifi nodes by matching their
@@ -22,10 +23,15 @@ description: |
 
 properties:
   compatible:
-    enum:
-      - mediatek,mt6789-consys
-      - mediatek,btif
-      - mediatek,wifi
+    oneOf:
+      - enum:
+          - mediatek,mt6789-consys
+          - mediatek,btif
+          - mediatek,wifi
+          - mediatek,gps
+      - items:
+          - const: mediatek,mt6789-gps
+          - const: mediatek,gps
 
   reg:
     minItems: 1
@@ -66,9 +72,13 @@ properties:
     $ref: /schemas/types.yaml#/definitions/uint32
     description: Physical base address of the EMI MPU reserved region (patched by LK).
 
+  emi-offset:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Byte offset of the GPS EMI slice within the CONNSYS EMI pool.
+
   emi-size:
     $ref: /schemas/types.yaml#/definitions/uint32
-    description: Size in bytes of the EMI MPU reserved region.
+    description: Size in bytes of the EMI MPU reserved region or GPS EMI slice.
 
   emi-alignment:
     $ref: /schemas/types.yaml#/definitions/uint32
@@ -91,10 +101,19 @@ properties:
   local-bd-address:
     description: Optional 6-byte Bluetooth device address (little-endian).
 
+  pinctrl-names:
+    description: Optional external GPS LNA pinctrl state names.
+
+  pinctrl-0: true
+  pinctrl-1: true
+  pinctrl-2: true
+  pinctrl-3: true
+  pinctrl-4: true
+  pinctrl-5: true
+  pinctrl-6: true
+
 required:
   - compatible
-  - reg
-  - interrupts
 
 allOf:
   - if:
@@ -124,6 +143,8 @@ allOf:
             - description: CONNSYS bus-hang / WDT IRQ (GIC SPI 111)
             - description: CONNSYS firmware log IRQ (GIC SPI 411)
       required:
+        - reg
+        - interrupts
         - power-domains
         - clocks
         - clock-names
@@ -149,6 +170,8 @@ allOf:
             - const: btifc
             - const: apdmac
       required:
+        - reg
+        - interrupts
         - clocks
         - clock-names
   - if:
@@ -162,6 +185,9 @@ allOf:
           maxItems: 1
         interrupts:
           maxItems: 1
+      required:
+        - reg
+        - interrupts
 
 additionalProperties: false
 
@@ -225,4 +251,10 @@ examples:
         clocks = <&infracfg_ao CLK_IFRAO_CCIF4_AP>;
         clock-names = "ccif";
       };
+    };
+
+    gps {
+      compatible = "mediatek,mt6789-gps", "mediatek,gps";
+      emi-offset = <0x400000>;
+      emi-size = <0x100000>;
     };

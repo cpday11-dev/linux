@@ -79,6 +79,35 @@ int mtk_connsys_wait_ready(struct mtk_connsys_dev *connsys,
 }
 EXPORT_SYMBOL_GPL(mtk_connsys_wait_ready);
 
+static bool mtk_connsys_vcn28_needed_locked(struct mtk_connsys_dev *connsys)
+{
+	unsigned long mask = BIT(MTK_CONNSYS_FUNC_GPS) |
+			     BIT(MTK_CONNSYS_FUNC_GPSL5) |
+			     BIT(MTK_CONNSYS_FUNC_FM);
+
+	return ((connsys->active_funcs | connsys->suspended_funcs) & mask) != 0;
+}
+
+static void mtk_connsys_vcn28_gps_sync_locked(struct mtk_connsys_dev *connsys,
+					      bool need_on)
+{
+	/*
+	 * In non-co-clock mode VCN28 is kept on in HW mode for the entire
+	 * CONNSYS power cycle; on MT6635 A-die VCN28 is unused.
+	 */
+	if (!connsys->cfg.co_clock_flag ||
+	    connsys->adie_id == MTK_CONNSYS_ADIE_MT6635)
+		return;
+
+	if (need_on && !connsys->vcn28_gps_on) {
+		mtk_connsys_hw_vcn28_ctrl(connsys, true);
+		connsys->vcn28_gps_on = true;
+	} else if (!need_on && connsys->vcn28_gps_on) {
+		mtk_connsys_hw_vcn28_ctrl(connsys, false);
+		connsys->vcn28_gps_on = false;
+	}
+}
+
 int mtk_connsys_func_on(struct mtk_connsys_dev *connsys,
 			enum mtk_connsys_func func)
 {
@@ -98,6 +127,18 @@ int mtk_connsys_func_on(struct mtk_connsys_dev *connsys,
 	case MTK_CONNSYS_FUNC_BT:
 		ret = mtk_wmt_bt_func_ctrl(connsys, true);
 		break;
+	case MTK_CONNSYS_FUNC_GPSL5:
+		if (connsys->adie_id != MTK_CONNSYS_ADIE_MT6635)
+			return -EOPNOTSUPP;
+		fallthrough;
+	case MTK_CONNSYS_FUNC_GPS:
+		mtk_connsys_vcn28_gps_sync_locked(connsys, true);
+		ret = mtk_wmt_gps_func_ctrl(connsys, func, true);
+		if (ret)
+			mtk_connsys_vcn28_gps_sync_locked(
+				connsys,
+				mtk_connsys_vcn28_needed_locked(connsys));
+		break;
 	case MTK_CONNSYS_FUNC_WIFI:
 		/* MT6789 Wi-Fi sends zero WMT_FUNC_CTRL; only MT6635 PALDO */
 		mtk_connsys_hw_paldo_ctrl(connsys, MTK_CONNSYS_FUNC_WIFI, true);
@@ -107,8 +148,10 @@ int mtk_connsys_func_on(struct mtk_connsys_dev *connsys,
 		return -EOPNOTSUPP;
 	}
 
-	if (!ret)
+	if (!ret) {
 		set_bit(func, &connsys->active_funcs);
+		clear_bit(func, &connsys->suspended_funcs);
+	}
 	return ret;
 }
 EXPORT_SYMBOL_GPL(mtk_connsys_func_on);
@@ -122,7 +165,8 @@ int mtk_connsys_func_off(struct mtk_connsys_dev *connsys,
 		return -EINVAL;
 
 	guard(mutex)(&connsys->state_lock);
-	if (!test_bit(func, &connsys->active_funcs))
+	if (!test_bit(func, &connsys->active_funcs) &&
+	    !test_bit(func, &connsys->suspended_funcs))
 		return 0;
 
 	switch (func) {
@@ -130,6 +174,15 @@ int mtk_connsys_func_off(struct mtk_connsys_dev *connsys,
 		if (connsys->sw_ready && !connsys->resetting)
 			ret = mtk_wmt_bt_func_ctrl(connsys, false);
 		break;
+	case MTK_CONNSYS_FUNC_GPS:
+	case MTK_CONNSYS_FUNC_GPSL5:
+		if (connsys->sw_ready && !connsys->resetting)
+			ret = mtk_wmt_gps_func_ctrl(connsys, func, false);
+		clear_bit(func, &connsys->active_funcs);
+		clear_bit(func, &connsys->suspended_funcs);
+		mtk_connsys_vcn28_gps_sync_locked(
+			connsys, mtk_connsys_vcn28_needed_locked(connsys));
+		return ret;
 	case MTK_CONNSYS_FUNC_WIFI:
 		mtk_connsys_hw_paldo_ctrl(connsys, MTK_CONNSYS_FUNC_WIFI, false);
 		ret = 0;
@@ -142,6 +195,53 @@ int mtk_connsys_func_off(struct mtk_connsys_dev *connsys,
 	return ret;
 }
 EXPORT_SYMBOL_GPL(mtk_connsys_func_off);
+
+int mtk_connsys_gps_suspend_ctrl(struct mtk_connsys_dev *connsys,
+				 enum mtk_connsys_func func, bool suspend)
+{
+	if (!connsys || (func != MTK_CONNSYS_FUNC_GPS &&
+			 func != MTK_CONNSYS_FUNC_GPSL5))
+		return -EINVAL;
+
+	guard(mutex)(&connsys->state_lock);
+	if (!connsys->sw_ready || connsys->resetting)
+		return -EAGAIN;
+
+	if (suspend) {
+		if (!test_bit(func, &connsys->active_funcs))
+			return -EINVAL;
+		/*
+		 * Hardware stop-mode suspend keeps GPS DSP powered and VCN28
+		 * enabled while skipping WMT_OP_FUNC_CTRL(off).
+		 */
+		clear_bit(func, &connsys->active_funcs);
+		set_bit(func, &connsys->suspended_funcs);
+	} else {
+		if (!test_bit(func, &connsys->suspended_funcs))
+			return -EINVAL;
+		mtk_connsys_vcn28_gps_sync_locked(connsys, true);
+		mtk_wmt_utc_sync(connsys);
+		clear_bit(func, &connsys->suspended_funcs);
+		set_bit(func, &connsys->active_funcs);
+	}
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(mtk_connsys_gps_suspend_ctrl);
+
+int mtk_connsys_gps_mcu_ctrl(struct mtk_connsys_dev *connsys,
+			     const u8 *tx_buf, size_t tx_len,
+			     u8 *rx_buf, size_t rx_max, size_t *rx_len)
+{
+	if (!connsys)
+		return -ENODEV;
+	if (!mtk_connsys_is_ready(connsys))
+		return -EAGAIN;
+
+	return mtk_wmt_gps_mcu_ctrl(connsys, tx_buf, tx_len,
+				    rx_buf, rx_max, rx_len);
+}
+EXPORT_SYMBOL_GPL(mtk_connsys_gps_mcu_ctrl);
 
 int mtk_connsys_stp_send(struct mtk_connsys_dev *connsys,
 			 enum mtk_connsys_stp_ch ch,
@@ -219,11 +319,47 @@ int mtk_connsys_trigger_reset(struct mtk_connsys_dev *connsys)
 }
 EXPORT_SYMBOL_GPL(mtk_connsys_trigger_reset);
 
+u32 mtk_connsys_get_chip_id(struct mtk_connsys_dev *connsys)
+{
+	return connsys ? MT6789_SOC_CHIP_ID : 0;
+}
+EXPORT_SYMBOL_GPL(mtk_connsys_get_chip_id);
+
+u32 mtk_connsys_get_hw_ver(struct mtk_connsys_dev *connsys)
+{
+	return connsys ? connsys->hw_ver : 0;
+}
+EXPORT_SYMBOL_GPL(mtk_connsys_get_hw_ver);
+
+u32 mtk_connsys_get_fw_ver(struct mtk_connsys_dev *connsys)
+{
+	return connsys ? connsys->fw_ver : 0;
+}
+EXPORT_SYMBOL_GPL(mtk_connsys_get_fw_ver);
+
 u32 mtk_connsys_get_adie_id(struct mtk_connsys_dev *connsys)
 {
 	return connsys ? connsys->adie_id : 0;
 }
 EXPORT_SYMBOL_GPL(mtk_connsys_get_adie_id);
+
+u8 mtk_connsys_get_co_clock_flag(struct mtk_connsys_dev *connsys)
+{
+	return connsys ? connsys->cfg.co_clock_flag : 0;
+}
+EXPORT_SYMBOL_GPL(mtk_connsys_get_co_clock_flag);
+
+u32 mtk_connsys_get_gps_lna_pin(struct mtk_connsys_dev *connsys)
+{
+	return connsys ? connsys->cfg.gps_lna_pin : 0;
+}
+EXPORT_SYMBOL_GPL(mtk_connsys_get_gps_lna_pin);
+
+bool mtk_connsys_is_resetting(struct mtk_connsys_dev *connsys)
+{
+	return connsys && READ_ONCE(connsys->resetting);
+}
+EXPORT_SYMBOL_GPL(mtk_connsys_is_resetting);
 
 char mtk_connsys_get_fw_flavor(struct mtk_connsys_dev *connsys)
 {
@@ -243,6 +379,19 @@ phys_addr_t mtk_connsys_get_emi_phys(struct mtk_connsys_dev *connsys,
 	return connsys->emi_phys;
 }
 EXPORT_SYMBOL_GPL(mtk_connsys_get_emi_phys);
+
+int mtk_connsys_emi_read(struct mtk_connsys_dev *connsys, u32 offset,
+			 void *buf, size_t len)
+{
+	if (!connsys || !connsys->emi_virt || !buf)
+		return -EINVAL;
+	if ((size_t)offset + len > connsys->emi_size)
+		return -ENOSPC;
+
+	memcpy_fromio(buf, connsys->emi_virt + offset, len);
+	return 0;
+}
+EXPORT_SYMBOL_GPL(mtk_connsys_emi_read);
 
 int mtk_connsys_emi_write(struct mtk_connsys_dev *connsys, u32 offset,
 			  const void *buf, size_t len)
@@ -423,6 +572,7 @@ static void mtk_connsys_reset_work(struct work_struct *work)
 		mtk_connsys_hw_power_off(connsys);
 		mtk_btif_close(connsys->btif);
 		connsys->active_funcs = 0;
+		connsys->suspended_funcs = 0;
 
 		ret = mtk_connsys_bringup_locked(connsys, true);
 		mtk_connsys_hw_force_pdma_rready(connsys, false);

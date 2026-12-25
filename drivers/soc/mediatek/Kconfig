@@ -123,4 +123,17 @@ config MTK_CONNSYS
 	  To compile this driver as a module, choose M here: the module will
 	  be called mtk-connsys.
 
+config MTK_CONNSYS_GPS
+	tristate "MediaTek MT6789 CONNSYS GPS (STP L1/L5, LNA, EMI) driver"
+	depends on MTK_CONNSYS
+	help
+	  Enables the in-tree MediaTek MT6789 CONNSYS GPS driver, exposing
+	  the STP GPS L1 (/dev/stpgps), MT6635 GPS L5 (/dev/stpgps2), shared
+	  CONNSYS EMI (/dev/gps_emi), and GPS firmware log control
+	  (/dev/fw_log_gps) character interfaces along with external GPS LNA
+	  pinctrl management and CONNSYS reset notifications.
+
+	  To compile this driver as a module, choose M here: the module will
+	  be called mtk-connsys-gps.
+
 endmenu
