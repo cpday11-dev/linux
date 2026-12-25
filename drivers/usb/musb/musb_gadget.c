@@ -1637,7 +1637,8 @@ static void musb_gadget_work(struct work_struct *work)
 	musb = container_of(work, struct musb, gadget_work.work);
 	pm_runtime_get_sync(musb->controller);
 	spin_lock_irqsave(&musb->lock, flags);
-	musb_pullup(musb, musb->softconnect);
+	if (!is_host_active(musb))
+		musb_pullup(musb, musb->softconnect);
 	spin_unlock_irqrestore(&musb->lock, flags);
 	pm_runtime_put_autosuspend(musb->controller);
 }
@@ -1826,6 +1827,7 @@ static int musb_gadget_start(struct usb_gadget *g,
 {
 	struct musb		*musb = gadget_to_musb(g);
 	unsigned long		flags;
+	bool			host_active;
 	int			retval = 0;
 
 	if (driver->max_speed < USB_SPEED_HIGH) {
@@ -1839,17 +1841,20 @@ static int musb_gadget_start(struct usb_gadget *g,
 	musb->gadget_driver = driver;
 
 	spin_lock_irqsave(&musb->lock, flags);
-	musb->is_active = 1;
-
 	if (musb->xceiv)
 		otg_set_peripheral(musb->xceiv->otg, &musb->g);
-	else
-		phy_set_mode(musb->phy, PHY_MODE_USB_DEVICE);
 
-	musb_set_state(musb, OTG_STATE_B_IDLE);
+	host_active = is_host_active(musb);
+	if (!host_active) {
+		musb->is_active = 1;
+		if (!musb->xceiv)
+			phy_set_mode(musb->phy, PHY_MODE_USB_DEVICE);
+		musb_set_state(musb, OTG_STATE_B_IDLE);
+	}
 	spin_unlock_irqrestore(&musb->lock, flags);
 
-	musb_start(musb);
+	if (!host_active)
+		musb_start(musb);
 
 	/* REVISIT:  funcall to other code, which also
 	 * handles power budgeting ... this way also
@@ -1886,21 +1891,25 @@ static int musb_gadget_stop(struct usb_gadget *g)
 
 	spin_lock_irqsave(&musb->lock, flags);
 
-	musb_hnp_stop(musb);
+	if (!is_host_active(musb)) {
+		musb_hnp_stop(musb);
 
-	(void) musb_gadget_vbus_draw(&musb->g, 0);
+		(void) musb_gadget_vbus_draw(&musb->g, 0);
 
-	musb_set_state(musb, OTG_STATE_UNDEFINED);
-	musb_stop(musb);
+		musb_set_state(musb, OTG_STATE_UNDEFINED);
+		musb_stop(musb);
+
+		if (!musb->xceiv)
+			phy_set_mode(musb->phy, PHY_MODE_INVALID);
+
+		musb->is_active = 0;
+		musb_platform_try_idle(musb, 0);
+	}
 
 	if (musb->xceiv)
 		otg_set_peripheral(musb->xceiv->otg, NULL);
-	else
-		phy_set_mode(musb->phy, PHY_MODE_INVALID);
 
-	musb->is_active = 0;
 	musb->gadget_driver = NULL;
-	musb_platform_try_idle(musb, 0);
 	spin_unlock_irqrestore(&musb->lock, flags);
 
 	/*

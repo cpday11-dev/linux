@@ -11,6 +11,7 @@
 #include <linux/delay.h>
 #include <linux/dma-mapping.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/of_platform.h>
 #include <linux/platform_device.h>
@@ -30,7 +31,6 @@
 #define MUSB_RXTOGEN		0x82
 #define MUSB_TXTOG		0x84
 #define MUSB_TXTOGEN		0x86
-#define MTK_TOGGLE_EN		GENMASK(15, 0)
 
 #define TX_INT_STATUS		BIT(0)
 #define RX_INT_STATUS		BIT(1)
@@ -53,6 +53,7 @@ struct mtk_glue {
 	struct clk_bulk_data clks[MTK_MUSB_CLKS_NUM];
 	enum usb_role role;
 	struct usb_role_switch *role_sw;
+	struct mutex role_lock;
 };
 
 static int mtk_musb_clks_get(struct mtk_glue *glue)
@@ -67,14 +68,18 @@ static int mtk_musb_clks_get(struct mtk_glue *glue)
 }
 
 /*
- * Leaving the host role: the MediaTek controller does not always raise a
- * disconnect interrupt when the session is dropped, so tell the host stack
- * the root port is gone (as the vendor driver does) and reset DEVCTL.
- * Otherwise the next host session or a device session can not start.
+ * Leaving the host role: cancel pending root-port reset/resume works, notify
+ * the host stack if a device is attached (the MediaTek controller does not
+ * always raise a disconnect interrupt when the session is dropped), disable
+ * and flush interrupts, and reset DEVCTL so the next session starts cleanly.
  */
 static void mtk_musb_host_teardown(struct musb *musb)
 {
+	void __iomem *mbase = musb->mregs;
 	unsigned long flags;
+
+	cancel_delayed_work_sync(&musb->deassert_reset_work);
+	cancel_delayed_work_sync(&musb->finish_resume_work);
 
 	spin_lock_irqsave(&musb->lock, flags);
 	if (musb->port1_status & USB_PORT_STAT_CONNECTION) {
@@ -82,8 +87,42 @@ static void mtk_musb_host_teardown(struct musb *musb)
 			usb_hcd_resume_root_hub(musb->hcd);
 		musb_root_disconnect(musb);
 	}
+	musb_writeb(mbase, MUSB_INTRUSBE, 0);
+	musb->intrtxe = 0;
+	musb->intrrxe = 0;
+	musb_writew(mbase, MUSB_INTRTXE, 0);
+	musb_writew(mbase, MUSB_INTRRXE, 0);
+	musb_writew(mbase, MUSB_INTRRX, 0xffff);
+	musb_writew(mbase, MUSB_INTRTX, 0xffff);
+	musb_writeb(mbase, MUSB_INTRUSB, 0xef);
+	musb_writeb(mbase, MUSB_DEVCTL, 0);
+	musb_set_state(musb, OTG_STATE_B_IDLE);
+	MUSB_DEV_MODE(musb);
+	musb->is_active = 0;
 	spin_unlock_irqrestore(&musb->lock, flags);
-	musb_writeb(musb->mregs, MUSB_DEVCTL, 0);
+}
+
+/*
+ * Leaving the peripheral role: drop the D+ soft-connect pullup and notify the
+ * gadget driver of disconnect before tearing down the session or entering host
+ * mode.
+ */
+static void mtk_musb_device_teardown(struct musb *musb)
+{
+	void __iomem *mbase = musb->mregs;
+	unsigned long flags;
+	u8 power;
+
+	spin_lock_irqsave(&musb->lock, flags);
+	power = musb_readb(mbase, MUSB_POWER);
+	power &= ~MUSB_POWER_SOFTCONN;
+	musb_writeb(mbase, MUSB_POWER, power);
+	if (musb->gadget_driver)
+		musb_g_disconnect(musb);
+	musb_set_state(musb, OTG_STATE_B_IDLE);
+	MUSB_DEV_MODE(musb);
+	musb->is_active = 0;
+	spin_unlock_irqrestore(&musb->lock, flags);
 }
 
 #define MTK_MUSB_SWRST			0x74	/* vendor register */
@@ -92,19 +131,17 @@ static void mtk_musb_host_teardown(struct musb *musb)
 #define MTK_MUSB_SWRST_SWRST		BIT(1)
 #define MTK_MUSB_SWRST_DISUSBRESET	BIT(0)
 
-/* Controller restart for peripheral mode, as the vendor musb_start() does. */
-static void mtk_musb_restart_peripheral(struct musb *musb)
+static void mtk_musb_reset_and_flush(struct musb *musb)
 {
 	void __iomem *mbase = musb->mregs;
-	u8 power;
 
 	musb_writew(mbase, MTK_MUSB_SWRST, musb_readw(mbase, MTK_MUSB_SWRST) |
 		    MTK_MUSB_SWRST_SWRST | MTK_MUSB_SWRST_DISUSBRESET);
 
 	/*
 	 * Disable and flush interrupts. The MediaTek MUSB interrupt status
-	 * registers are write-1-to-clear: stale host-mode events would
-	 * otherwise survive into the peripheral session.
+	 * registers are write-1-to-clear: stale events from the previous role
+	 * would otherwise survive into the new session.
 	 */
 	musb_writeb(mbase, MUSB_INTRUSBE, 0);
 	musb_writew(mbase, MUSB_INTRTXE, 0);
@@ -112,6 +149,65 @@ static void mtk_musb_restart_peripheral(struct musb *musb)
 	musb_writew(mbase, MUSB_INTRRX, 0xffff);
 	musb_writew(mbase, MUSB_INTRTX, 0xffff);
 	musb_writeb(mbase, MUSB_INTRUSB, 0xef);
+
+	/* Leave toggle enable clear when idle; set_toggle pulses per endpoint */
+	musb_writew(mbase, MUSB_TXTOGEN, 0);
+	musb_writew(mbase, MUSB_RXTOGEN, 0);
+#if defined(CONFIG_USB_INVENTRA_DMA)
+	musb_writel(mbase, MUSB_HSDMA_INTR,
+		    DMA_INTR_STATUS_MSK | DMA_INTR_UNMASK_SET_MSK);
+#endif
+	musb_writel(mbase, USB_L1INTM, TX_INT_STATUS | RX_INT_STATUS |
+		    USBCOM_INT_STATUS | DMA_INT_STATUS);
+}
+
+/* Controller restart for host mode, parallel to vendor do_host_work/musb_start. */
+static void mtk_musb_restart_host(struct musb *musb)
+{
+	void __iomem *mbase = musb->mregs;
+	unsigned long flags;
+	u8 power, devctl;
+
+	spin_lock_irqsave(&musb->lock, flags);
+
+	mtk_musb_reset_and_flush(musb);
+
+	musb_set_state(musb, OTG_STATE_A_WAIT_VRISE);
+	MUSB_HST_MODE(musb);
+	musb->is_active = 0;
+	musb->ep0_stage = MUSB_EP0_START;
+	musb->vbuserr_retry = VBUSERR_RETRY_COUNT;
+
+	musb->intrtxe = musb->epmask;
+	musb->intrrxe = musb->epmask & 0xfffe;
+	musb_writew(mbase, MUSB_INTRTXE, musb->intrtxe);
+	musb_writew(mbase, MUSB_INTRRXE, musb->intrrxe);
+	musb_writeb(mbase, MUSB_INTRUSBE, 0xf7);
+	musb_writeb(mbase, MUSB_TESTMODE, 0);
+
+	/* Host mode must not assert MUSB_POWER_SOFTCONN (peripheral D+ pullup) */
+	power = MUSB_POWER_ISOUPDATE;
+	if (musb->config->maximum_speed == USB_SPEED_HIGH ||
+	    musb->config->maximum_speed == USB_SPEED_UNKNOWN)
+		power |= MUSB_POWER_HSENAB;
+	musb_writeb(mbase, MUSB_POWER, power);
+
+	devctl = musb_readb(mbase, MUSB_DEVCTL) | MUSB_DEVCTL_SESSION;
+	musb_writeb(mbase, MUSB_DEVCTL, devctl);
+
+	spin_unlock_irqrestore(&musb->lock, flags);
+}
+
+/* Controller restart for peripheral mode, as the vendor musb_start() does. */
+static void mtk_musb_restart_peripheral(struct musb *musb)
+{
+	void __iomem *mbase = musb->mregs;
+	unsigned long flags;
+	u8 power;
+
+	spin_lock_irqsave(&musb->lock, flags);
+
+	mtk_musb_reset_and_flush(musb);
 
 	musb_set_state(musb, OTG_STATE_B_IDLE);
 	MUSB_DEV_MODE(musb);
@@ -129,19 +225,27 @@ static void mtk_musb_restart_peripheral(struct musb *musb)
 	if (musb->softconnect)
 		power |= MUSB_POWER_SOFTCONN;
 	musb_writeb(mbase, MUSB_POWER, power);
+
+	spin_unlock_irqrestore(&musb->lock, flags);
 }
 
 static int mtk_otg_switch_set(struct mtk_glue *glue, enum usb_role role)
 {
 	struct musb *musb = glue->musb;
+	unsigned long flags;
 	u8 devctl;
 
-	if (role == glue->role)
-		return 0;
 	if (role != USB_ROLE_NONE && role != USB_ROLE_DEVICE &&
 	    role != USB_ROLE_HOST) {
 		dev_err(glue->dev, "Invalid State\n");
 		return -EINVAL;
+	}
+
+	mutex_lock(&glue->role_lock);
+
+	if (role == glue->role) {
+		mutex_unlock(&glue->role_lock);
+		return 0;
 	}
 
 	/*
@@ -157,19 +261,27 @@ static int mtk_otg_switch_set(struct mtk_glue *glue, enum usb_role role)
 
 	if (glue->role == USB_ROLE_HOST)
 		mtk_musb_host_teardown(musb);
+	else if (glue->role == USB_ROLE_DEVICE)
+		mtk_musb_device_teardown(musb);
 
+	spin_lock_irqsave(&musb->lock, flags);
 	devctl = musb_readb(musb->mregs, MUSB_DEVCTL) & ~MUSB_DEVCTL_SESSION;
 	musb_writeb(musb->mregs, MUSB_DEVCTL, devctl);
+	spin_unlock_irqrestore(&musb->lock, flags);
 	phy_set_mode(glue->phy, PHY_MODE_INVALID);
 
 	switch (role) {
 	case USB_ROLE_HOST:
 		msleep(MTK_MUSB_SESSEND_MS);
-		musb_set_state(musb, OTG_STATE_A_WAIT_VRISE);
-		devctl = musb_readb(musb->mregs, MUSB_DEVCTL) | MUSB_DEVCTL_SESSION;
-		musb_writeb(musb->mregs, MUSB_DEVCTL, devctl);
+		/*
+		 * Assert PHY host signals (IDDIG=0, AVALID/VBUSVALID=1) before
+		 * enabling host interrupts and SESSION, matching vendor
+		 * do_host_work() so no spurious VBUSERROR IRQ fires.
+		 */
 		phy_set_mode(glue->phy, PHY_MODE_USB_HOST);
-		MUSB_HST_MODE(musb);
+		mtk_musb_restart_host(musb);
+		if (musb->hcd)
+			usb_hcd_resume_root_hub(musb->hcd);
 		glue->phy_mode = PHY_MODE_USB_HOST;
 		break;
 	case USB_ROLE_DEVICE:
@@ -179,7 +291,10 @@ static int mtk_otg_switch_set(struct mtk_glue *glue, enum usb_role role)
 		glue->phy_mode = PHY_MODE_USB_DEVICE;
 		break;
 	default:	/* USB_ROLE_NONE: stay invalid */
+		spin_lock_irqsave(&musb->lock, flags);
 		musb_set_state(musb, OTG_STATE_B_IDLE);
+		MUSB_DEV_MODE(musb);
+		spin_unlock_irqrestore(&musb->lock, flags);
 		glue->phy_mode = PHY_MODE_INVALID;
 		break;
 	}
@@ -187,6 +302,8 @@ static int mtk_otg_switch_set(struct mtk_glue *glue, enum usb_role role)
 	glue->role = role;
 	pm_runtime_mark_last_busy(musb->controller);
 	pm_runtime_put_autosuspend(musb->controller);
+
+	mutex_unlock(&glue->role_lock);
 	return 0;
 }
 
@@ -339,9 +456,9 @@ static int mtk_musb_init(struct musb *musb)
 	musb->is_host = false;
 	musb->isr = mtk_musb_interrupt;
 
-	/* Set TX/RX toggle enable */
-	musb_writew(musb->mregs, MUSB_TXTOGEN, MTK_TOGGLE_EN);
-	musb_writew(musb->mregs, MUSB_RXTOGEN, MTK_TOGGLE_EN);
+	/* Leave TX/RX toggle enable clear when idle; set_toggle pulses per ep */
+	musb_writew(musb->mregs, MUSB_TXTOGEN, 0);
+	musb_writew(musb->mregs, MUSB_RXTOGEN, 0);
 
 	if (musb->port_mode == MUSB_OTG) {
 		ret = mtk_otg_switch_init(glue);
@@ -389,19 +506,17 @@ static u16 mtk_musb_set_toggle(struct musb_qh *qh, int is_out, struct urb *urb)
 {
 	struct musb *musb = qh->hw_ep->musb;
 	u8 epnum = qh->hw_ep->epnum;
-	u16 value, toggle;
+	u32 reg = is_out ? MUSB_TXTOG : MUSB_RXTOG;
+	u32 toggle = usb_gettoggle(urb->dev, qh->epnum, is_out) ? 1 : 0;
 
-	toggle = usb_gettoggle(urb->dev, qh->epnum, is_out);
-
-	if (is_out) {
-		value = musb_readw(musb->mregs, MUSB_TXTOG);
-		value |= toggle << epnum;
-		musb_writew(musb->mregs, MUSB_TXTOG, value);
-	} else {
-		value = musb_readw(musb->mregs, MUSB_RXTOG);
-		value |= toggle << epnum;
-		musb_writew(musb->mregs, MUSB_RXTOG, value);
-	}
+	/*
+	 * MediaTek MUSB packs TOG (low 16b) and TOGEN (high 16b) into a 32-bit
+	 * register at MUSB_RXTOG (0x80) / MUSB_TXTOG (0x84). Pulse TOGEN only
+	 * for this endpoint so DATA0/DATA1 can be set or cleared atomically
+	 * without clobbering other active host endpoints.
+	 */
+	musb_writel(musb->mregs, reg, ((1u << 16) | toggle) << epnum);
+	musb_writel(musb->mregs, reg, toggle << epnum);
 
 	return 0;
 }
@@ -486,6 +601,7 @@ static int mtk_musb_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	glue->dev = dev;
+	mutex_init(&glue->role_lock);
 	pdata = devm_kzalloc_obj(dev, *pdata);
 	if (!pdata)
 		return -ENOMEM;

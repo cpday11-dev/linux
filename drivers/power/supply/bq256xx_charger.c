@@ -8,6 +8,7 @@
 #include <linux/interrupt.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
+#include <linux/of.h>
 #include <linux/power_supply.h>
 #include <linux/regmap.h>
 #include <linux/types.h>
@@ -17,6 +18,8 @@
 #include <linux/slab.h>
 #include <linux/acpi.h>
 #include <linux/extcon-provider.h>
+#include <linux/regulator/driver.h>
+#include <linux/regulator/machine.h>
 
 #define BQ256XX_MANUFACTURER "Texas Instruments"
 
@@ -34,6 +37,7 @@
 #define BQ256XX_PART_INFORMATION		0x0b
 #define BQ256XX_CHARGER_CONTROL_4		0x0c
 
+#define BQ256XX_EN_HIZ_MASK		BIT(7)
 #define BQ256XX_IINDPM_MASK		GENMASK(4, 0)
 #define BQ256XX_IINDPM_STEP_uA		100000
 #define BQ256XX_IINDPM_OFFSET_uA	100000
@@ -44,6 +48,7 @@
 #define BQ256XX_TS_IGNORE		BIT(6)
 #define BQ256XX_TS_IGNORE_SHIFT		6
 
+#define BQ256XX_BOOSTV_MASK		GENMASK(5, 4)
 #define BQ256XX_VINDPM_MASK		GENMASK(3, 0)
 #define BQ256XX_VINDPM_STEP_uV		100000
 #define BQ256XX_VINDPM_OFFSET_uV	3900000
@@ -73,6 +78,7 @@
 #define BQ25611D_VBATREG_THRESH_uV	4290000
 #define BQ25618_VBATREG_THRESH_uV	4300000
 
+#define BQ256XX_OTG_CONFIG_MASK		BIT(5)
 #define BQ256XX_CHG_CONFIG_MASK		BIT(4)
 #define BQ256XX_CHG_CONFIG_BIT_SHIFT	4
 
@@ -101,6 +107,7 @@
 #define BQ25618_IPRECHG_DEF_uA		40000
 #define BQ256XX_IPRECHG_BIT_SHIFT	4
 
+#define BQ256XX_BOOST_LIM_MASK		BIT(7)
 #define BQ256XX_ICHG_MASK		GENMASK(5, 0)
 #define BQ256XX_ICHG_STEP_uA		60000
 #define BQ256XX_ICHG_MIN_uA		0
@@ -129,6 +136,7 @@
 
 #define BQ256XX_PG_STAT_MASK		BIT(2)
 #define BQ256XX_WDT_FAULT_MASK		BIT(7)
+#define BQ256XX_BOOST_FAULT_MASK	BIT(6)
 #define BQ256XX_CHRG_FAULT_MASK		GENMASK(5, 4)
 #define BQ256XX_CHRG_FAULT_NORMAL	0
 #define BQ256XX_CHRG_FAULT_INPUT	BIT(4)
@@ -180,6 +188,7 @@ struct bq256xx_init_data {
  * @online: PG status according to BQ256XX_CHARGER_STATUS_0
  *
  * @wdt_fault: watchdog fault according to BQ256XX_CHARGER_STATUS_1
+ * @boost_fault: boost OTG fault according to BQ256XX_CHARGER_STATUS_1
  * @bat_fault: battery fault according to BQ256XX_CHARGER_STATUS_1
  * @chrg_fault: charging fault according to BQ256XX_CHARGER_STATUS_1
  * @ntc_fault: TS fault according to BQ256XX_CHARGER_STATUS_1
@@ -190,6 +199,7 @@ struct bq256xx_state {
 	bool online;
 
 	u8 wdt_fault;
+	u8 boost_fault;
 	u8 bat_fault;
 	u8 chrg_fault;
 	u8 ntc_fault;
@@ -227,6 +237,9 @@ enum bq256xx_id {
  * @chip_info: device variant information
  * @state: device status and faults
  * @watchdog_timer: watchdog timer value in milliseconds
+ * @chg_config: desired CHG_CONFIG enable state when not in OTG boost mode
+ * @otg_enabled: tracks whether OTG 5V boost mode is currently requested
+ * @otg_rdev: registered OTG 5V VBUS boost regulator device
  */
 struct bq256xx_device {
 	struct i2c_client *client;
@@ -249,6 +262,11 @@ struct bq256xx_device {
 	const struct bq256xx_chip_info *chip_info;
 	struct bq256xx_state state;
 	int watchdog_timer;
+	bool chg_config;
+	bool otg_enabled;
+#if IS_ENABLED(CONFIG_REGULATOR)
+	struct regulator_dev *otg_rdev;
+#endif
 };
 
 /**
@@ -281,6 +299,9 @@ struct bq256xx_device {
  *
  * @bq256xx_max_ichg: maximum charge current in microamps
  * @bq256xx_max_vbatreg: maximum battery regulation voltage in microvolts
+ *
+ * @boostv_table: table of supported OTG boost output voltages in microvolts
+ * @n_boostv: number of entries in @boostv_table
  *
  * @has_usb_detect: indicates whether device has BC1.2 detection
  */
@@ -315,6 +336,9 @@ struct bq256xx_chip_info {
 	int bq256xx_max_ichg;
 	int bq256xx_max_vbatreg;
 
+	const unsigned int *boostv_table;
+	unsigned int n_boostv;
+
 	bool has_usb_detect;
 };
 
@@ -335,6 +359,20 @@ static const int bq25618_619_vbatreg_values[] = {
 static const int bq25618_619_ichg_values[] = {
 	1290000, 1360000, 1430000, 1500000
 };
+
+static const unsigned int bq2560x_boostv_uV[] = {
+	4850000, 5000000, 5150000, 5300000
+};
+
+static const unsigned int bq2561x_boostv_uV[] = {
+	4600000, 4750000, 5000000, 5150000
+};
+
+#if IS_ENABLED(CONFIG_REGULATOR)
+static const unsigned int bq256xx_boost_ilimit_uA[] = {
+	500000, 1200000
+};
+#endif
 
 static int bq256xx_array_parse(int array_size, int val, const int array[])
 {
@@ -441,9 +479,11 @@ static int bq256xx_get_state(struct bq256xx_device *bq,
 
 	state->vbus_stat = charger_status_0 & BQ256XX_VBUS_STAT_MASK;
 	state->chrg_stat = charger_status_0 & BQ256XX_CHRG_STAT_MASK;
-	state->online = charger_status_0 & BQ256XX_PG_STAT_MASK;
+	state->online = (charger_status_0 & BQ256XX_PG_STAT_MASK) &&
+			(state->vbus_stat != BQ256XX_VBUS_STAT_USB_OTG);
 
 	state->wdt_fault = charger_status_1 & BQ256XX_WDT_FAULT_MASK;
+	state->boost_fault = charger_status_1 & BQ256XX_BOOST_FAULT_MASK;
 	state->bat_fault = charger_status_1 & BQ256XX_BAT_FAULT_MASK;
 	state->chrg_fault = charger_status_1 & BQ256XX_CHRG_FAULT_MASK;
 	state->ntc_fault = charger_status_1 & BQ256XX_NTC_FAULT_MASK;
@@ -454,6 +494,7 @@ static int bq256xx_get_state(struct bq256xx_device *bq,
 static int bq256xx_set_charge_type(struct bq256xx_device *bq, int type)
 {
 	int chg_config = 0;
+	int ret = 0;
 
 	switch (type) {
 	case POWER_SUPPLY_CHARGE_TYPE_NONE:
@@ -467,9 +508,16 @@ static int bq256xx_set_charge_type(struct bq256xx_device *bq, int type)
 		return -EINVAL;
 	}
 
-	return regmap_update_bits(bq->regmap, BQ256XX_CHARGER_CONTROL_0,
-				BQ256XX_CHG_CONFIG_MASK,
-				(chg_config ? 1 : 0) << BQ256XX_CHG_CONFIG_BIT_SHIFT);
+	mutex_lock(&bq->lock);
+	bq->chg_config = !!chg_config;
+	if (!bq->otg_enabled)
+		ret = regmap_update_bits(bq->regmap, BQ256XX_CHARGER_CONTROL_0,
+					 BQ256XX_CHG_CONFIG_MASK,
+					 (chg_config ? 1 : 0) <<
+						BQ256XX_CHG_CONFIG_BIT_SHIFT);
+	mutex_unlock(&bq->lock);
+
+	return ret;
 }
 
 static int bq256xx_get_ichg_curr(struct bq256xx_device *bq)
@@ -1010,14 +1058,15 @@ static int bq256xx_get_charger_property(struct power_supply *psy,
 		break;
 
 	case POWER_SUPPLY_PROP_HEALTH:
-		val->intval = POWER_SUPPLY_HEALTH_UNKNOWN;
 		if (state.wdt_fault) {
 			val->intval =
 				POWER_SUPPLY_HEALTH_WATCHDOG_TIMER_EXPIRE;
 		} else if (state.bat_fault) {
 			val->intval = POWER_SUPPLY_HEALTH_OVERVOLTAGE;
-		} else {
-			switch (state.chrg_stat) {
+		} else if (state.boost_fault) {
+			val->intval = POWER_SUPPLY_HEALTH_OVERCURRENT;
+		} else if (state.chrg_fault) {
+			switch (state.chrg_fault) {
 			case BQ256XX_CHRG_FAULT_INPUT:
 				val->intval =
 					POWER_SUPPLY_HEALTH_UNSPEC_FAILURE;
@@ -1027,12 +1076,13 @@ static int bq256xx_get_charger_property(struct power_supply *psy,
 				break;
 			case BQ256XX_CHRG_FAULT_CST_EXPIRE:
 				val->intval =
-				POWER_SUPPLY_HEALTH_SAFETY_TIMER_EXPIRE;
+					POWER_SUPPLY_HEALTH_SAFETY_TIMER_EXPIRE;
 				break;
 			default:
+				val->intval = POWER_SUPPLY_HEALTH_UNKNOWN;
 				break;
 			}
-
+		} else {
 			switch (state.ntc_fault) {
 			case BQ256XX_NTC_FAULT_WARM:
 				val->intval = POWER_SUPPLY_HEALTH_WARM;
@@ -1237,7 +1287,10 @@ static int bq256xx_extcon_init(struct bq256xx_device *bq)
 		return ret;
 	}
 
-	bq256xx_extcon_update(bq, !!(charger_status_0 & BQ256XX_PG_STAT_MASK));
+	bq256xx_extcon_update(bq,
+			      (charger_status_0 & BQ256XX_PG_STAT_MASK) &&
+			      ((charger_status_0 & BQ256XX_VBUS_STAT_MASK) !=
+			       BQ256XX_VBUS_STAT_USB_OTG));
 
 	return 0;
 }
@@ -1252,6 +1305,15 @@ static irqreturn_t bq256xx_irq_handler_thread(int irq, void *private)
 	ret = bq256xx_get_state(bq, &state);
 	if (ret < 0)
 		goto irq_out;
+
+#if IS_ENABLED(CONFIG_REGULATOR)
+	if (state.boost_fault && bq->otg_rdev) {
+		dev_warn(bq->dev, "OTG boost fault detected\n");
+		regulator_notifier_call_chain(bq->otg_rdev,
+					      REGULATOR_EVENT_OVER_CURRENT,
+					      NULL);
+	}
+#endif
 
 	changed = bq256xx_state_changed(bq, &state);
 	switch (changed) {
@@ -1341,7 +1403,8 @@ static bool bq256xx_is_volatile_reg(struct device *dev, unsigned int reg)
 {
 	switch (reg) {
 	case BQ256XX_INPUT_CURRENT_LIMIT:
-	case BQ256XX_CHARGER_STATUS_0...BQ256XX_CHARGER_STATUS_2:
+	case BQ256XX_CHARGER_CONTROL_0:
+	case BQ256XX_CHARGER_STATUS_0...BQ256XX_PART_INFORMATION:
 		return true;
 	default:
 		return false;
@@ -1411,6 +1474,9 @@ static const struct bq256xx_chip_info bq256xx_chip_info_tbl[] = {
 		.bq256xx_max_ichg = BQ256XX_ICHG_MAX_uA,
 		.bq256xx_max_vbatreg = BQ2560X_VBATREG_MAX_uV,
 
+		.boostv_table = bq2560x_boostv_uV,
+		.n_boostv = ARRAY_SIZE(bq2560x_boostv_uV),
+
 		.has_usb_detect = false,
 	},
 
@@ -1442,6 +1508,9 @@ static const struct bq256xx_chip_info bq256xx_chip_info_tbl[] = {
 
 		.bq256xx_max_ichg = BQ256XX_ICHG_MAX_uA,
 		.bq256xx_max_vbatreg = BQ2560X_VBATREG_MAX_uV,
+
+		.boostv_table = bq2560x_boostv_uV,
+		.n_boostv = ARRAY_SIZE(bq2560x_boostv_uV),
 
 		.has_usb_detect = true,
 	},
@@ -1475,6 +1544,9 @@ static const struct bq256xx_chip_info bq256xx_chip_info_tbl[] = {
 		.bq256xx_max_ichg = BQ256XX_ICHG_MAX_uA,
 		.bq256xx_max_vbatreg = BQ2560X_VBATREG_MAX_uV,
 
+		.boostv_table = bq2560x_boostv_uV,
+		.n_boostv = ARRAY_SIZE(bq2560x_boostv_uV),
+
 		.has_usb_detect = false,
 	},
 
@@ -1506,6 +1578,9 @@ static const struct bq256xx_chip_info bq256xx_chip_info_tbl[] = {
 
 		.bq256xx_max_ichg = BQ256XX_ICHG_MAX_uA,
 		.bq256xx_max_vbatreg = BQ2560X_VBATREG_MAX_uV,
+
+		.boostv_table = bq2560x_boostv_uV,
+		.n_boostv = ARRAY_SIZE(bq2560x_boostv_uV),
 
 		.has_usb_detect = true,
 	},
@@ -1539,6 +1614,9 @@ static const struct bq256xx_chip_info bq256xx_chip_info_tbl[] = {
 		.bq256xx_max_ichg = BQ256XX_ICHG_MAX_uA,
 		.bq256xx_max_vbatreg = BQ25611D_VBATREG_MAX_uV,
 
+		.boostv_table = bq2561x_boostv_uV,
+		.n_boostv = ARRAY_SIZE(bq2561x_boostv_uV),
+
 		.has_usb_detect = true,
 	},
 
@@ -1570,6 +1648,9 @@ static const struct bq256xx_chip_info bq256xx_chip_info_tbl[] = {
 
 		.bq256xx_max_ichg = BQ25618_ICHG_MAX_uA,
 		.bq256xx_max_vbatreg = BQ25618_VBATREG_MAX_uV,
+
+		.boostv_table = bq2561x_boostv_uV,
+		.n_boostv = ARRAY_SIZE(bq2561x_boostv_uV),
 
 		.has_usb_detect = false,
 	},
@@ -1603,9 +1684,152 @@ static const struct bq256xx_chip_info bq256xx_chip_info_tbl[] = {
 		.bq256xx_max_ichg = BQ25618_ICHG_MAX_uA,
 		.bq256xx_max_vbatreg = BQ25618_VBATREG_MAX_uV,
 
+		.boostv_table = bq2561x_boostv_uV,
+		.n_boostv = ARRAY_SIZE(bq2561x_boostv_uV),
+
 		.has_usb_detect = false,
 	},
 };
+
+#if IS_ENABLED(CONFIG_REGULATOR)
+static int bq256xx_vbus_enable(struct regulator_dev *rdev)
+{
+	struct bq256xx_device *bq = rdev_get_drvdata(rdev);
+	int ret;
+
+	mutex_lock(&bq->lock);
+
+	/* Clear HIZ mode so the boost converter can drive VBUS */
+	ret = regmap_update_bits(bq->regmap, BQ256XX_INPUT_CURRENT_LIMIT,
+				 BQ256XX_EN_HIZ_MASK, 0);
+	if (ret)
+		goto out;
+
+	/* Enable OTG 5V boost and pause charging while sourcing VBUS */
+	ret = regmap_update_bits(bq->regmap, BQ256XX_CHARGER_CONTROL_0,
+				 BQ256XX_OTG_CONFIG_MASK |
+					BQ256XX_CHG_CONFIG_MASK,
+				 BQ256XX_OTG_CONFIG_MASK);
+	if (!ret)
+		bq->otg_enabled = true;
+
+out:
+	mutex_unlock(&bq->lock);
+	return ret;
+}
+
+static int bq256xx_vbus_disable(struct regulator_dev *rdev)
+{
+	struct bq256xx_device *bq = rdev_get_drvdata(rdev);
+	unsigned int mask = BQ256XX_OTG_CONFIG_MASK;
+	unsigned int val = 0;
+	int ret;
+
+	mutex_lock(&bq->lock);
+	if (bq->otg_enabled) {
+		mask |= BQ256XX_CHG_CONFIG_MASK;
+		if (bq->chg_config)
+			val |= BQ256XX_CHG_CONFIG_MASK;
+	}
+	ret = regmap_update_bits(bq->regmap, BQ256XX_CHARGER_CONTROL_0,
+				 mask, val);
+	if (!ret)
+		bq->otg_enabled = false;
+	mutex_unlock(&bq->lock);
+
+	return ret;
+}
+
+static int bq256xx_vbus_is_enabled(struct regulator_dev *rdev)
+{
+	struct bq256xx_device *bq = rdev_get_drvdata(rdev);
+	unsigned int val;
+	int ret;
+
+	ret = regmap_read(bq->regmap, BQ256XX_CHARGER_CONTROL_0, &val);
+	if (ret)
+		return ret;
+
+	return !!(val & BQ256XX_OTG_CONFIG_MASK);
+}
+
+static int bq256xx_vbus_get_error_flags(struct regulator_dev *rdev,
+					unsigned int *flags)
+{
+	struct bq256xx_device *bq = rdev_get_drvdata(rdev);
+	unsigned int status;
+	int ret;
+
+	ret = regmap_read(bq->regmap, BQ256XX_CHARGER_STATUS_1, &status);
+	if (ret)
+		return ret;
+
+	*flags = (status & BQ256XX_BOOST_FAULT_MASK) ?
+		 REGULATOR_ERROR_OVER_CURRENT : 0;
+	return 0;
+}
+
+static const struct regulator_ops bq256xx_vbus_ops = {
+	.enable = bq256xx_vbus_enable,
+	.disable = bq256xx_vbus_disable,
+	.is_enabled = bq256xx_vbus_is_enabled,
+	.list_voltage = regulator_list_voltage_table,
+	.map_voltage = regulator_map_voltage_ascend,
+	.get_voltage_sel = regulator_get_voltage_sel_regmap,
+	.set_voltage_sel = regulator_set_voltage_sel_regmap,
+	.set_current_limit = regulator_set_current_limit_regmap,
+	.get_current_limit = regulator_get_current_limit_regmap,
+	.get_error_flags = bq256xx_vbus_get_error_flags,
+};
+
+static int bq256xx_vbus_regulator_register(struct bq256xx_device *bq)
+{
+	struct regulator_desc *rdesc;
+	struct regulator_dev *rdev;
+	struct regulator_config cfg = {
+		.dev = bq->dev,
+		.driver_data = bq,
+		.regmap = bq->regmap,
+	};
+
+	rdesc = devm_kzalloc(bq->dev, sizeof(*rdesc), GFP_KERNEL);
+	if (!rdesc)
+		return -ENOMEM;
+
+	rdesc->name = "otg-vbus";
+	rdesc->of_match = of_match_ptr("otg-vbus");
+	rdesc->regulators_node = of_match_ptr("regulators");
+	rdesc->type = REGULATOR_VOLTAGE;
+	rdesc->owner = THIS_MODULE;
+	rdesc->ops = &bq256xx_vbus_ops;
+	rdesc->volt_table = bq->chip_info->boostv_table;
+	rdesc->n_voltages = bq->chip_info->n_boostv;
+	rdesc->vsel_reg = BQ256XX_CHARGER_CONTROL_2;
+	rdesc->vsel_mask = BQ256XX_BOOSTV_MASK;
+	rdesc->curr_table = bq256xx_boost_ilimit_uA;
+	rdesc->n_current_limits = ARRAY_SIZE(bq256xx_boost_ilimit_uA);
+	rdesc->csel_reg = BQ256XX_CHARGE_CURRENT_LIMIT;
+	rdesc->csel_mask = BQ256XX_BOOST_LIM_MASK;
+	rdesc->enable_time = 30000;
+
+	rdev = devm_regulator_register(bq->dev, rdesc, &cfg);
+	if (IS_ERR(rdev)) {
+		int ret = PTR_ERR(rdev);
+
+		dev_err(bq->dev, "Failed to register OTG VBUS regulator: %d\n",
+			ret);
+		return ret;
+	}
+
+	bq->otg_rdev = rdev;
+	return 0;
+}
+#else
+static int bq256xx_vbus_regulator_register(struct bq256xx_device *bq)
+{
+	return 0;
+}
+#endif
 
 static int bq256xx_power_supply_init(struct bq256xx_device *bq,
 		struct power_supply_config *psy_cfg, struct device *dev)
@@ -1634,6 +1858,7 @@ static int bq256xx_hw_init(struct bq256xx_device *bq)
 {
 	struct power_supply_battery_info *bat_info;
 	int wd_reg_val = BQ256XX_WATCHDOG_DIS;
+	unsigned int ctrl0;
 	int ret = 0;
 	int i;
 
@@ -1724,6 +1949,12 @@ static int bq256xx_hw_init(struct bq256xx_device *bq)
 	}
 
 	power_supply_put_battery_info(bq->charger, bat_info);
+
+	ret = regmap_read(bq->regmap, BQ256XX_CHARGER_CONTROL_0, &ctrl0);
+	if (ret)
+		return ret;
+	bq->chg_config = !!(ctrl0 & BQ256XX_CHG_CONFIG_MASK);
+	bq->otg_enabled = !!(ctrl0 & BQ256XX_OTG_CONFIG_MASK);
 
 	return 0;
 }
@@ -1829,6 +2060,16 @@ static int bq256xx_probe(struct i2c_client *client)
 		return ret;
 	}
 
+	ret = bq256xx_hw_init(bq);
+	if (ret) {
+		dev_err(dev, "Cannot initialize the chip.\n");
+		return ret;
+	}
+
+	ret = bq256xx_vbus_regulator_register(bq);
+	if (ret)
+		return ret;
+
 	if (client->irq) {
 		ret = devm_request_threaded_irq(dev, client->irq, NULL,
 						bq256xx_irq_handler_thread,
@@ -1839,13 +2080,27 @@ static int bq256xx_probe(struct i2c_client *client)
 			return ret;
 	}
 
-	ret = bq256xx_hw_init(bq);
-	if (ret) {
-		dev_err(dev, "Cannot initialize the chip.\n");
-		return ret;
-	}
+	return 0;
+}
 
-	return ret;
+static void bq256xx_shutdown(struct i2c_client *client)
+{
+	struct bq256xx_device *bq = i2c_get_clientdata(client);
+	unsigned int mask = BQ256XX_OTG_CONFIG_MASK;
+	unsigned int val = 0;
+
+	if (!bq)
+		return;
+
+	mutex_lock(&bq->lock);
+	if (bq->otg_enabled) {
+		mask |= BQ256XX_CHG_CONFIG_MASK;
+		if (bq->chg_config)
+			val |= BQ256XX_CHG_CONFIG_MASK;
+	}
+	regmap_update_bits(bq->regmap, BQ256XX_CHARGER_CONTROL_0, mask, val);
+	bq->otg_enabled = false;
+	mutex_unlock(&bq->lock);
 }
 
 static const struct i2c_device_id bq256xx_i2c_ids[] = {
@@ -1891,6 +2146,7 @@ static struct i2c_driver bq256xx_driver = {
 		.acpi_match_table = bq256xx_acpi_match,
 	},
 	.probe = bq256xx_probe,
+	.shutdown = bq256xx_shutdown,
 	.id_table = bq256xx_i2c_ids,
 };
 module_i2c_driver(bq256xx_driver);
